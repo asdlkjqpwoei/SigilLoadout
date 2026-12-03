@@ -1,0 +1,18 @@
+set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT SigilLoadout)
+get_property(_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+set(_solution "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Solution>\n\t<Configurations>\n")
+foreach(_configuration IN LISTS CMAKE_CONFIGURATION_TYPES)
+	string(APPEND _solution "\t\t<BuildType Name=\"${_configuration}\"/>\n")
+endforeach()
+string(APPEND _solution "\t\t<Platform Name=\"${CMAKE_VS_PLATFORM_NAME}\"/>\n\t</Configurations>\n")
+foreach(_target IN LISTS _targets)
+	set(_startup "")
+	if(_target STREQUAL "SigilLoadout")
+		set(_startup " DefaultStartup=\"true\"")
+	endif()
+
+	string(APPEND _solution "\t<Project Path=\"../${_target}.vcxproj\"${_startup}/>\n")
+endforeach()
+string(APPEND _solution "</Solution>\n")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ide/${PROJECT_NAME}.slnx"
+	CONTENT "${_solution}" NEWLINE_STYLE CRLF)

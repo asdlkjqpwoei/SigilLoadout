@@ -1,0 +1,4 @@
+* text=auto eol=crlf
+*.zip binary
+*.png binary
+*.ico binary

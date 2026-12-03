@@ -1,0 +1,16 @@
+{
+	"ModId": "GBFR.SigilLoadout.WinUI",
+	"ModName": "GBFR Sigil Loadout WinUI",
+	"ModAuthor": "GBFR Sigil Loadout WinUI contributors",
+	"ModVersion": "1.0.0",
+	"ModDescription": "External sigils, game table editing and extra masteries.",
+	"ModDll": "GBFR.SigilLoadout.WinUI.dll",
+	"CanUnload": false,
+	"HasExports": false,
+	"IsLibrary": false,
+	"IsUniversalMod": false,
+	"ModDependencies": ["gbfrelink.utility.manager"],
+	"OptionalDependencies": [],
+	"SupportedAppId": ["granblue_fantasy_relink.exe"],
+	"ProjectUrl": ""
+}
