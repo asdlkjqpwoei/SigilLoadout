@@ -1,0 +1,97 @@
+cmake_minimum_required(VERSION 4.2)
+
+file(MAKE_DIRECTORY "${OUTPUT}")
+file(LOCK "${OUTPUT}.lock" GUARD PROCESS TIMEOUT 300)
+set(_index "{}")
+
+function(sigil_frontend_package name version digest)
+	set(_directory "${OUTPUT}/${name}@${version}")
+	if(NOT EXISTS "${_directory}/.extracted")
+		get_filename_component(_module "${name}" NAME)
+		string(REPLACE "/" "-" _file "${name}")
+		set(_archive "${OUTPUT}/downloads/${_file}-${version}.tgz")
+		file(MAKE_DIRECTORY "${OUTPUT}/downloads" "${_directory}")
+		file(DOWNLOAD "https://registry.npmjs.org/${name}/-/${_module}-${version}.tgz" "${_archive}"
+			EXPECTED_HASH "SHA512=${digest}" TLS_VERIFY ON TIMEOUT 120 INACTIVITY_TIMEOUT 30)
+		file(ARCHIVE_EXTRACT INPUT "${_archive}" DESTINATION "${_directory}")
+		if(NOT EXISTS "${_directory}/package/package.json")
+			message(FATAL_ERROR "Frontend package has an unexpected layout: ${name}@${version}")
+		endif()
+		file(TOUCH "${_directory}/.extracted")
+	endif()
+
+	string(JSON _index SET "${_index}" "${name}" "\"${name}@${version}/package\"")
+	set(_index "${_index}" PARENT_SCOPE)
+endfunction()
+
+# Runtime package versions follow the upstream frontend lockfile.
+sigil_frontend_package(@babel/runtime 8.0.7
+	93485a8030eaffac38bfed12a78c05bc8cffcacc07e4eed56ba6914e70fb37ad939dba2ba785fe601f87dd751c595491e1a138ed63c45e220865c841b341a662)
+sigil_frontend_package(@base-ui/react 1.9.0
+	4bc092628b004812ada4bf125947d2efcac51257cb8a3882800ee81ce2b6da3089f791542ec6322b004d14e82e76dd1103effbc8d73b17cd5b3af4274606c189)
+sigil_frontend_package(@base-ui/utils 0.5.0
+	758186704b6d8e46223286b99c79bcbcb689d9472e4d6c68dc1140c0e61779183fabb51556f03a71a70421712cdc58017cad421ad5b5a6d125aacef0b31fadf4)
+sigil_frontend_package(@dnd-kit/accessibility 3.1.1
+	d8ff9881a5c5fa046c222870c18d600ac412627bbd6728f6a72f246397c5bd4335aa6d96036bbadfd47a60d55f538196afe64ce66a84b1f1d964ba1138d6de9b)
+sigil_frontend_package(@dnd-kit/core 6.3.1
+	c6418145041a6f844bc205f1a2a113202afa4b9265a2069f6e136c89d9ab915bf6611b3930bc298e8176aa98868d0b7c4bd028c6d215eb4decd06214a58e5e61)
+sigil_frontend_package(@dnd-kit/modifiers 9.0.0
+	c9b88b73aeaa446b99a02db4c1d4921baa435c58a4ba2fdd08d1ad871bf835dcbcca512b634377295c58d9b828ec05b021bc439970e0df29401669eb8dc6d5bf)
+sigil_frontend_package(@dnd-kit/sortable 10.0.0
+	fb1aa1988233bc060c19f0586276cab8d89c7d2b24e1192c6365dd989853f87002d359e2c7a7c70b3b54ebc8e8a0588c501d352b2dc5d05c8ebe11bf059ad692)
+sigil_frontend_package(@dnd-kit/utilities 3.2.2
+	f8c28024439f6817b94a657ab77e29f3430c2a18ef533d2f46bbd525b3d3d16125cda389ff5c6cf83f8a0effad0ff344e6e8dfac284472c85de1f2e7d30a62aa)
+sigil_frontend_package(@floating-ui/core 1.8.0
+	d02219e62b69b3ff31ec11bc744221b39dc1bc2507d8f0a8a20b5a930453badf80ae6e7cb09a2827402e6612f0d87258211e5c30b34f0524bbdbcb0f868da485)
+sigil_frontend_package(@floating-ui/dom 1.8.0
+	c974abcde1d905365a74b3a57f28429091cd78b2671d19d1227c1d678d0bed989a02dac1c28625b03ad7defe7307552d93b08b7f370e5675555a85c4932ec27a)
+sigil_frontend_package(@floating-ui/react-dom 2.1.9
+	2438c41460a9226c43080ec924abe203433df91b6625d8f49bf35553920c8012be026668b80410efffb618b1f41975d8d18330f685cf07c84a75b3d883940b62)
+sigil_frontend_package(@floating-ui/utils 0.2.12
+	1e90a8f2d996ccb55a779b36775f44840cf9ceaaeb43ab3af6a77a9a83cc42f90eb92c034f562045f59256e7387a79eaae0bf7387a6988e18c43ba02d77c88c3)
+sigil_frontend_package(@fontsource-variable/inter 5.3.0
+	3aea4be3cbdae093687dbf7bc3a358785f52ed6fe41cd28cd04afc0de9b99ea8b88de38bad5243a04f2d644a673099ad92f35b0751083cfc0771d905e9bd6850)
+sigil_frontend_package(@phosphor-icons/react 2.1.10
+	bedf13beaf062e385e0196586be606fe95bb1c36e8bfc125fcc00d5bca4e033e1e1b1af08676dfad066ad02a78abccc112ef0d2211dd9ebfabf2d8677d148d60)
+sigil_frontend_package(@tanstack/react-store 0.11.2
+	a23e4ee439a231613e8a1f928a85f66b20b591b2bb7777e92f1d01ef97cf26bf67637cd4fa1a16d35d32afae2a5ec63ff5fca22d51366e7e6618d577a309bc45)
+sigil_frontend_package(@tanstack/react-table 9.3.1
+	13a61ae539d8e84686c9960852a8a0ff6f4baff809480b9b4242c916a8969149799d10abd17afd86f268b7e362453b46f93cc6c474e2a945b76e72ed431947ba)
+sigil_frontend_package(@tanstack/store 0.11.2
+	b09e268e897cb90b0757480e273ce3c177e1d85c26f92cf4fbc75eaa24e6e2319b31d8f33525bec590859b49146bcef4ba177cca2f83a4a9d96f929ce1aa5ad1)
+sigil_frontend_package(@tanstack/table-core 9.3.1
+	cd0be5c52362daa18cdcbe2387ce59ea1a8c7dd211e6a39f0fd287394df69ee28524637446527b52f57596c3dbd5f3d586915823454fde3246c4b74b0e94ca8d)
+sigil_frontend_package(class-variance-authority 0.7.1
+	29afbd4ebbadbfb1bc33a593e927a2456cfbf762b9a84a881841b35ca84013ac4e58063aa4f1fc53ef48637a0232fea4a9398bb2fed787fdb0d918a091e3ccb2)
+sigil_frontend_package(clsx 2.1.1
+	7989b441606d52b0566561b4777f3a386030d7a67df793e2395a3607b6e35926c779d1a5e5ed1959aabae6438681448d7ac1080e407d2126d383f24af5d84264)
+sigil_frontend_package(cn 0.4.0
+	a8e01e5213f03f3071c7a8da790768eb8e9720a9622877368f5645ecd81bd68d29259287e60abc16403469575474f1540d7357c94097a42b682484a8e9d862ce)
+sigil_frontend_package(lucide-react 1.58.0
+	857685366ea693a415b419c31819f5600b3c8f6b46524d00e2cfc2a5c94871ccdfc5e5e25b5add38b568eb30aca088a1f575ec1af0ce0d07ab97be3d6b69fb6c)
+sigil_frontend_package(react 19.3.1
+	40d85676dee7ae05565901b9f10b86b004778efdc76dee266f8bf3ef0d9cb271dabdc89926075ad423cd6a5745e9e571bfdd2e7778d45e92a51cbebd80edfccb)
+sigil_frontend_package(react-dom 19.3.1
+	6346c0473e77961102d4d302012b34fe3f9f681ff3aaddd1f21a6f8357bcfbad59549e142f451d0b87016d77d931c22e86b7e07882d32def9978109abd03ed29)
+sigil_frontend_package(reselect 5.3.0
+	5c6a0b791015cd44dc275aa4c4f4210c9c8867977acf3643f674fb00464e69a53d51b59c961c9c1259a13be543e5b15e2eece13c168e576a170bcb86df9652a6)
+sigil_frontend_package(rollup 2.79.2
+	7d2ea2a923d90ecdddaffcbb39deb2e6785af1d5b56276e0b6cca8b4256fa0518a6c4446fbe095445bf599ec860c4d52348b5003c06b9c2c3b49c7408512775d)
+sigil_frontend_package(scheduler 0.28.0
+	8eea2b7c2988908c3cb53fa9e415d29ba3c98d017fc9c11898acb3511088b7f45a64884bf8fba56d0f58bb6cf51dd3890dda834e5c40d7ec4a0661d726c73303)
+sigil_frontend_package(shadcn 4.23.0
+	94a82aed03c582457fe843ab302c2f127ed9030fd89ccfe0ae1c732662b8719770dc4e05dd4b761265afae7d84fafcc9a75cbfefa9b1535f39392917a3d15ff9)
+sigil_frontend_package(tailwindcss 4.3.3
+	80e855dcfeee7c4eb64031a0d7355a4e0091f84b4fbfdda4da722155c54a70b9b14f5b1406c406867663d7be63f8ca91b78ccb17b89cfac0988df8713318fb61)
+sigil_frontend_package(terser 5.44.0
+	9c855c93c0caf8633fd05af077e9c8859f38a51fc15fbae65cc7d8c3283e4ab8b9a06544f7dfc4dcabd7aa90b6c47171caa5f21874ca0528a8c71a65acee08e3)
+sigil_frontend_package(tslib 2.8.1
+	a0916ef781d06fe29576e49440bef09e99aa9df98bb0e03f9c087a6fa107d30084a0ad3f98f79753a737c0a0d5f373243ae1cf447b525ca294f7d2016b34bfdb)
+sigil_frontend_package(tw-animate-css 1.4.0
+	edbce23a546a1f4849c7cd21ff799b89c2d6ee8f2a2ec1f9f9168b476b7e3873370f426558638340a4387316caed696f994c69723e8a82ee842aa8eb1857b741)
+sigil_frontend_package(typescript 5.9.3
+	8e5d6f6733c38a72ebf5e52ddc9feded5e8580d130f508ef04f772b33f4a7d00c3e357d0ac2d98e2f290762694a454f86d795bd511e12e9a7cc2d9ba3394e04b)
+sigil_frontend_package(use-sync-external-store 1.7.0
+	e8bf847a280731085d6883cd20550ac1f5894b058543c8096c9d832ceb39b0321e813c11f5f471be7337b9c8872a3219845cfe280bf67a6856311bc398c718f0)
+
+file(WRITE "${OUTPUT}/packages.json" "${_index}\n")

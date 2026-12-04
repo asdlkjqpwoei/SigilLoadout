@@ -1,3 +1,6 @@
-- {group: "68DE92AC", skills: 3}
-- {group: "A96D9EBC", skills: 6}
-- {group: "4A5DDC7B", skills: 6}
+- group: "68DE92AC"
+  skills: 3
+- group: "A96D9EBC"
+  skills: 6
+- group: "4A5DDC7B"
+  skills: 6

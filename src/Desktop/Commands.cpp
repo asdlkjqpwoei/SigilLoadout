@@ -1,22 +1,27 @@
 #include "Commands.h"
 
-#include "Archive.h"
 #include "MasteryActivity.h"
 
-#include <cctype>
-#include <format>
+#include <algorithm>
+#include <array>
 #include <set>
 
-static std::string ArchiveMessageName(std::string Filename);
 static const char* ImportEditor(ETable Table);
 
 FCommands::FCommands(FPath ModDirectory, FState State)
-	: AssetDirectory(ModDirectory / "assets"), State(std::move(State)), Codec(ModDirectory / "SigilActionCodec.exe")
+	: AssetDirectory(ModDirectory / "assets"), CacheDirectory(FFiles::CacheDirectory(ModDirectory)), State(std::move(State)),
+	Game(ModDirectory, this->State), Actions(Game, ModDirectory, this->State)
 {
 }
 
 FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 {
+	if (Method == "startup.Load")
+	{
+		return LoadStartup(Arguments.at(0).get_ref<const std::string&>());
+	}
+
+	PrepareState();
 	if (Method == "loadoutservice.LoadSigils")
 	{
 		return Asset("sigils").dump();
@@ -42,12 +47,12 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "loadoutservice.CharaNames")
 	{
-		return LanguageAsset("chara.lang", Arguments);
+		return LanguageAsset("chara.lang", Arguments.at(0).get_ref<const std::string&>());
 	}
 
 	if (Method == "loadoutservice.GemNames")
 	{
-		return LanguageAsset("sigils.lang", Arguments);
+		return LanguageAsset("sigils.lang", Arguments.at(0).get_ref<const std::string&>());
 	}
 
 	if (Method == "editservice.SkillTable")
@@ -57,7 +62,7 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "editservice.SkillMap")
 	{
-		return LanguageAsset("skill.lang", Arguments);
+		return LanguageAsset("skill.lang", Arguments.at(0).get_ref<const std::string&>());
 	}
 
 	if (Method == "editservice.LoadEdits")
@@ -83,7 +88,7 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "limitbonusservice.LoadLimitBonus")
 	{
-		return LanguageAsset("limit_bonus.lang", Arguments);
+		return LanguageAsset("limit_bonus.lang", Arguments.at(0).get_ref<const std::string&>());
 	}
 
 	if (Method == "limitbonusservice.LoadLimitBonusEdits")
@@ -104,7 +109,7 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "skillboardservice.LoadSkillboard")
 	{
-		return LanguageAsset("skillboard.lang", Arguments);
+		return LanguageAsset("skillboard.lang", Arguments.at(0).get_ref<const std::string&>());
 	}
 
 	if (Method == "skillboardservice.LoadSkillboardEdits")
@@ -130,7 +135,7 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "extras.LoadNativeMasteries")
 	{
-		return FMasteryActivity::Read(State.GetDirectory());
+		return FMasteryActivity::Read(CacheDirectory);
 	}
 
 	if (Method == "extras.SaveExtraMasteries")
@@ -139,28 +144,22 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 		return nullptr;
 	}
 
-	if (Method == "extras.ImportSummary")
+	if (Method == "actionsservice.LoadActionNames")
 	{
-		return GetImportSummary();
+		const std::string& Language = Arguments.at(0).get_ref<const std::string&>();
+		return Asset("chara.action.lang").value(Language, FValue::object());
 	}
 
-	if (Method == "extras.GetHotkey")
+	if (Method == "actionsservice.LoadBuffLabels")
 	{
-		return State.Read(EStateFile::Settings).value("hotkey", 112);
+		return LanguageAsset("buff_labels", Arguments.at(0).get_ref<const std::string&>());
 	}
 
-	if (Method == "extras.ChooseHotkey")
+	if (Method == "actionsservice.LoadParamLabels")
 	{
-		const int Key = Arguments.at(0).get<int>();
-		if (Key < 112 || Key > 123)
-		{
-			throw std::runtime_error("The overlay shortcut must be F1 through F12.");
-		}
-
-		FValue Settings = State.Read(EStateFile::Settings);
-		Settings["hotkey"] = Key;
-		State.Write(EStateFile::Settings, Settings);
-		return Key;
+		const std::string_view Language = Arguments.empty() ? std::string_view("zh")
+			: std::string_view(Arguments.at(0).get_ref<const std::string&>());
+		return LanguageAsset("param_labels", Language);
 	}
 
 	if (Method.starts_with("gameservice.") || Method.starts_with("actionsservice."))
@@ -173,55 +172,27 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 
 FValue FCommands::ImportTable(const FPath& Path)
 {
+	PrepareState();
 	const std::string Filename = FFiles::ToUtf8(Path.filename());
-	FValue Imports = State.Read(EStateFile::Imports);
 	for (const FTableSchema& Schema : FTableSchema::Supported())
 	{
 		if (_stricmp(Filename.c_str(), Schema.Name.data()) == 0)
 		{
-			const FPath Game = FFiles::FromUtf8(CallAction("gameservice.GameDirInfo", FValue::array()).get<std::string>());
-			if (Game.empty())
-			{
-				throw std::runtime_error("Select the game executable in Settings before importing a binary table.");
-			}
-
-			const FArchive Archive(Game);
-			const FTable Stock(Schema.Type, Archive.Read(Schema.ArchivePath()));
-			const FTable Custom(Schema.Type, FFiles::ReadBytes(Path));
-			const FValue Delta = Stock.Diff(Custom);
-			if (Schema.Editor)
-			{
-				const FValue& Tables = Imports.at("tables");
-				const FValue Previous = FTableEdit::ExtractImported(Schema, Tables.value(Schema.Name, FValue()));
-				const FValue Incoming = FTableEdit::ExtractImported(Schema, Delta);
-				const FValue Edits = FTableEdit::MergeImport(State.ReadEdits(*Schema.Editor, Imports), Previous, Incoming, *Schema.Editor);
-				State.WriteEdits(*Schema.Editor, Edits, Imports);
-			}
-
-			Imports["tables"][Schema.Name] = Delta;
-			State.Write(EStateFile::Imports, Imports);
-			FValue Report = GetImportSummary();
-			if (const char* Editor = ImportEditor(Schema.Type))
-			{
-				Report["editor"] = Editor;
-			}
-
-			return Report;
+			return ImportBinaryTable(Schema, Path);
 		}
 	}
 
-	const std::string Action = ArchiveMessageName(Filename);
+	const std::string Action = FActionMessage::ArchivePath(Filename);
 	if (Action.empty())
 	{
-		throw std::runtime_error("Unsupported table: " + Filename);
+		return {{"ignored", true}};
 	}
 
-	const FValue ActionImport = Codec.Call("imports.ImportActionTable", {Action, FFiles::ToUtf8(Path)});
-	Imports["actions"][ActionImport.at("path").get<std::string>()] = ActionImport.at("changes");
-	State.Write(EStateFile::Imports, Imports);
-	FValue Report = GetImportSummary();
-	Report["editor"] = "actions";
-	return Report;
+	constexpr std::string_view CharacterData = FActionMessage::CharacterPrefix();
+	const bool Imported = Action.starts_with(CharacterData)
+		? Actions.ImportCharacter(std::string_view(Action).substr(CharacterData.size(), 6), Path)
+		: Actions.ImportGlobal(std::string_view(Action).substr(FActionMessage::GlobalsPrefix().size()), Path);
+	return Imported ? FValue{{"editor", "actions"}} : FValue{{"ignored", true}};
 }
 
 const FValue& FCommands::Asset(std::string_view Name)
@@ -236,28 +207,67 @@ const FValue& FCommands::Asset(std::string_view Name)
 	return Catalogs.emplace(Name, std::move(Data)).first->second;
 }
 
-FValue FCommands::LanguageAsset(std::string_view Name, const FValue& Arguments)
+const FValue& FCommands::LanguageAsset(std::string_view Name, std::string_view Language)
 {
 	const FValue& Data = Asset(Name);
-	const std::string& Language = Arguments.at(0).get_ref<const std::string&>();
 	const FValue::const_iterator Found = Data.find(Language);
 	return Found == Data.end() ? Data.at("zh") : Found.value();
 }
 
 FValue FCommands::LoadEdits(EStateFile File)
 {
-	FValue List = State.ReadEdits(File, State.Read(EStateFile::Imports));
-	if (List.is_null())
+	const FTableSchema& Schema = FTableSchema::ForEditor(File);
+	return FTableEdit::FilterEdits(Schema, State.ReadEdits(File), TableEditKeys(Schema));
+}
+
+FValue FCommands::LoadStartup(std::string_view DefaultLanguage)
+{
+	FValue Data = FValue::object();
+	FValue Config;
+	try
 	{
-		return FValue::array();
+		PrepareState();
+		Config = State.Read(EStateFile::Loadout);
+	}
+	catch (const std::exception& Error)
+	{
+		Data["errors"]["config"] = Error.what();
 	}
 
-	if (!List.is_array())
+	std::string_view Language = DefaultLanguage;
+	const FValue::const_iterator SavedLanguage = Config.find("lang");
+	if (SavedLanguage != Config.end() && SavedLanguage->is_string())
 	{
-		throw std::runtime_error("Expected an edits array.");
+		const std::string& Value = SavedLanguage->get_ref<const std::string&>();
+		if (Value == "en" || Value == "ja" || Value == "ko" || Value == "zh")
+		{
+			Language = Value;
+		}
 	}
 
-	return List;
+	Data["lang"] = Language;
+	using FCatalog = std::pair<const char*, std::string_view>;
+	static constexpr std::array<FCatalog, 5> Sources{{
+		{"charaNames", "chara.lang"},
+		{"charaTable", "chara"},
+		{"exclusives", "sigils.chara"},
+		{"names", "sigils.lang"},
+		{"sigils", "sigils"},
+	}};
+	for (const FCatalog& Source : Sources)
+	{
+		try
+		{
+			Data[Source.first] = Source.second.ends_with(".lang") ? LanguageAsset(Source.second, Language) : Asset(Source.second);
+		}
+		catch (const std::exception& Error)
+		{
+			Data["errors"][Source.first] = Error.what();
+		}
+	}
+
+	Data["config"] = std::move(Config);
+	return Data;
 }
 
 void FCommands::SaveEdits(EStateFile File, const FValue& List)
@@ -267,63 +277,217 @@ void FCommands::SaveEdits(EStateFile File, const FValue& List)
 		return;
 	}
 
-	FValue Workspace = State.Read(EStateFile::Imports);
-	State.WriteEdits(File, List, Workspace);
-	State.Write(EStateFile::Imports, Workspace);
+	const FTableSchema& Schema = FTableSchema::ForEditor(File);
+	FValue Document = State.Read(File);
+	Document["edits"] = FTableEdit::FilterEdits(Schema, List, TableEditKeys(Schema));
+	State.Write(File, Document);
+}
+
+FValue FCommands::ImportBinaryTable(const FTableSchema& Schema, const FPath& Path)
+{
+	const FTable Stock(Schema.Type, Game.ReadAsset(Schema.ArchivePath()));
+	const FTable Custom(Schema.Type, FFiles::ReadBytes(Path));
+	const FTableEditKeys& Keys = TableEditKeys(Schema);
+	const FValue Delta = FTableEdit::FilterImport(Schema, Stock.Diff(Custom), Keys);
+	FValue Incoming = FTableEdit::ExtractImported(Schema, Delta);
+	if (Incoming.empty())
+	{
+		return {{"ignored", true}};
+	}
+
+	FValue Document = State.Read(Schema.Editor);
+	const FValue Previous = FTableEdit::FilterEdits(Schema, Document.value("last_import", FValue::array()), Keys);
+	const FValue Current = FTableEdit::FilterEdits(Schema, Document.at("edits"), Keys);
+	Document["edits"] = FTableEdit::MergeImport(Current, Previous, Incoming, Schema.Editor);
+	Document["last_import"] = std::move(Incoming);
+	State.Write(Schema.Editor, Document);
+	return {{"editor", ImportEditor(Schema.Type)}};
+}
+
+void FCommands::PrepareState()
+{
+	if (!StatePrepared)
+	{
+		State.MigrateImports(AssetDirectory);
+		StatePrepared = true;
+	}
+}
+
+const FTableEditKeys& FCommands::TableEditKeys(const FTableSchema& Schema)
+{
+	const std::map<ETable, FTableEditKeys>::const_iterator Found = EditorKeys.find(Schema.Type);
+	if (Found != EditorKeys.end())
+	{
+		return Found->second;
+	}
+
+	return EditorKeys.emplace(Schema.Type, FTableEdit::LoadKeys(Schema, AssetDirectory)).first->second;
 }
 
 FValue FCommands::CallAction(std::string_view Method, const FValue& Arguments)
 {
-	return Codec.Call(Method, Arguments);
-}
-
-FValue FCommands::GetImportSummary()
-{
-	const FValue Report = State.Read(EStateFile::Imports);
-	FValue Tables = FValue::object();
-	FValue Details = FValue::object();
-	for (const FTableSchema& Schema : FTableSchema::Supported())
+	if (Method == "actionsservice.ActionIDs")
 	{
-		const FValue& AllTables = Report.at("tables");
-		const FValue::const_iterator Table = AllTables.find(Schema.Name);
-		if (Table == AllTables.end())
-		{
-			continue;
-		}
-
-		const FValue& Changes = Table.value().at("changes");
-		Tables[Schema.Name] = Changes.size();
-		FValue Fields = FValue::array();
-		for (const FValue& Row : Changes)
-		{
-			for (const FValue& Word : Row.at("words"))
-			{
-				const size_t Offset = Word.at(0).get<size_t>();
-				if (!Schema.IsValueField(Offset))
-				{
-					Fields.push_back({
-						{"row", Row.at("row").get<size_t>() + 1},
-						{"offset", std::format("0x{:02X}", Offset)},
-						{"original", std::format("0x{:08X}", Word.at(1).get<uint32_t>())},
-						{"value", std::format("0x{:08X}", Word.at(2).get<uint32_t>())},
-					});
-				}
-			}
-		}
-
-		if (!Fields.empty())
-		{
-			Details[Schema.Name] = std::move(Fields);
-		}
+		return Actions.ActionIds();
 	}
 
-	FValue Names = FValue::array();
-	for (FValue::const_iterator Action = Report.at("actions").begin(); Action != Report.at("actions").end(); ++Action)
+	if (Method == "actionsservice.Deploy")
 	{
-		Names.push_back(Action.key());
+		Actions.Deploy();
+		return nullptr;
 	}
 
-	return {{"tables", std::move(Tables)}, {"actions", std::move(Names)}, {"details", std::move(Details)}};
+	if (Method == "actionsservice.DeployMissingTracks")
+	{
+		Actions.DeployMissingTracks(Arguments.at(0).get_ref<const std::string&>());
+		return nullptr;
+	}
+
+	if (Method == "actionsservice.ListCharacters")
+	{
+		return Actions.ListCharacters();
+	}
+
+	if (Method == "actionsservice.ListFsm")
+	{
+		return Actions.ListFsm();
+	}
+
+	if (Method == "actionsservice.ListGlobalParams")
+	{
+		return Actions.ListGlobals();
+	}
+
+	if (Method == "actionsservice.ListHiddenMotions")
+	{
+		return Actions.ListHiddenMotions();
+	}
+
+	if (Method == "actionsservice.ListTracks")
+	{
+		return Actions.ListTracks(Arguments.at(0).get_ref<const std::string&>());
+	}
+
+	if (Method == "actionsservice.LoadBuffs")
+	{
+		return LoadBuffs();
+	}
+
+	if (Method == "actionsservice.LoadCharacterActions")
+	{
+		return Actions.LoadCharacter(LanguageAsset("chara.action.lang", "zh"));
+	}
+
+	if (Method == "actionsservice.LoadFlags" || Method == "actionsservice.LoadFlagsOriginal")
+	{
+		const FActionTrackId Track = FActionTrackId::Parse(Arguments.at(0).get_ref<const std::string&>(),
+			Arguments.at(1).get_ref<const std::string&>(), "flags");
+		return Actions.LoadFlags(Track, Method == "actionsservice.LoadFlagsOriginal");
+	}
+
+	if (Method == "actionsservice.LoadFsm")
+	{
+		return Actions.LoadFsm(Arguments.at(0).get_ref<const std::string&>());
+	}
+
+	if (Method == "actionsservice.LoadGlobalParam")
+	{
+		return Actions.LoadGlobal(Arguments.at(0).get_ref<const std::string&>());
+	}
+
+	if (Method == "actionsservice.LoadStatusCatalog")
+	{
+		return LoadStatusCatalog(Arguments.at(0).get_ref<const std::string&>());
+	}
+
+	if (Method == "actionsservice.LoadTrack" || Method == "actionsservice.LoadTrackOriginal")
+	{
+		const FActionTrackId Track = FActionTrackId::Parse(Arguments.at(0).get_ref<const std::string&>(),
+			Arguments.at(1).get_ref<const std::string&>(), Arguments.at(2).get_ref<const std::string&>());
+		return Actions.LoadTrack(Track, Method == "actionsservice.LoadTrackOriginal");
+	}
+
+	if (Method == "actionsservice.LoadWorkspace")
+	{
+		return Actions.LoadWorkspace(LanguageAsset("chara.action.lang", "zh"));
+	}
+
+	if (Method == "actionsservice.Path")
+	{
+		return Actions.SelectedActionPath();
+	}
+
+	if (Method == "actionsservice.SaveActions")
+	{
+		Actions.SaveCharacter(Arguments.at(0));
+		return nullptr;
+	}
+
+	if (Method == "actionsservice.SaveFlags")
+	{
+		const FActionTrackId Track = FActionTrackId::Parse(Arguments.at(0).get_ref<const std::string&>(),
+			Arguments.at(1).get_ref<const std::string&>(), "flags");
+		Actions.SaveFlags(Track, Arguments.at(2));
+		return nullptr;
+	}
+
+	if (Method == "actionsservice.SaveGlobalParam")
+	{
+		Actions.SaveGlobal(Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1));
+		return nullptr;
+	}
+
+	if (Method == "actionsservice.SaveTracks")
+	{
+		Actions.SaveTracks(Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1));
+		return nullptr;
+	}
+
+	if (Method == "actionsservice.SetActionIDs")
+	{
+		Actions.SetActionIds(Arguments.at(0).get<std::string>());
+		return nullptr;
+	}
+
+	if (Method == "actionsservice.SetCharacter")
+	{
+		Actions.SelectCharacter(Arguments.at(0).get_ref<const std::string&>());
+		return nullptr;
+	}
+
+	if (Method == "gameservice.DetectGameDirAuto")
+	{
+		return FFiles::ToUtf8(FGameData::DetectGameDirectory());
+	}
+
+	if (Method == "gameservice.GameDirInfo")
+	{
+		return FFiles::ToUtf8(Game.GameDirectory());
+	}
+
+	if (Method == "gameservice.MotInfo")
+	{
+		return Game.InspectMotion(Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>());
+	}
+
+	if (Method == "gameservice.MotScale")
+	{
+		return Game.MotionScale(Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>());
+	}
+
+	if (Method == "gameservice.ScaleMotRootMotion")
+	{
+		return Game.ScaleMotion(Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>(),
+			Arguments.at(2).get<double>());
+	}
+
+	if (Method == "gameservice.SetGameDir")
+	{
+		Game.SetGameDirectory(FFiles::FromUtf8(Arguments.at(0).get_ref<const std::string&>()));
+		return nullptr;
+	}
+
+	throw std::runtime_error("Unknown action command: " + std::string(Method));
 }
 
 FValue FCommands::NormalizeMasteries(const FValue& Characters)
@@ -380,27 +544,6 @@ FValue FCommands::NormalizeMasteries(const FValue& Characters)
 	}
 
 	return Result;
-}
-
-static std::string ArchiveMessageName(std::string Filename)
-{
-	for (char& Character : Filename)
-	{
-		Character = static_cast<char>(std::tolower(static_cast<unsigned char>(Character)));
-	}
-
-	if (!Filename.ends_with(".msg"))
-	{
-		return {};
-	}
-
-	if (Filename.starts_with("pl") && Filename.size() == 17 && Filename.ends_with("_action.msg") &&
-		Filename.find_first_not_of("0123456789abcdef", 2) == 6)
-	{
-		return "system/player/data/" + Filename.substr(0, 6) + '/' + Filename;
-	}
-
-	return "system/player/" + Filename;
 }
 
 static const char* ImportEditor(ETable Table)

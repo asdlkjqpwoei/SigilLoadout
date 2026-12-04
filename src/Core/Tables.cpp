@@ -1,20 +1,28 @@
 #include "Tables.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <map>
+#include <unordered_set>
 
-static constexpr std::array<FTableSchema, 5> TableSchemas{{
-	{ETable::LimitBonus, "limit_bonus_param.tbl", 84, 52, 12, EStateFile::LimitBonus},
-	{ETable::SigilStatus, "skill_status.tbl", 52, 40, 0, EStateFile::SigilEdits},
-	{ETable::SkillboardActions, "skillboard_effect_action_parts.tbl", 136, 72, 32, EStateFile::Skillboard},
-	{ETable::SkillboardGroup, "skillboard_group.tbl", 16, 0, 4, std::nullopt},
-	{ETable::SkillboardUnlock, "skillboard_unlock.tbl", 32, 16, 0, std::nullopt},
+static constexpr std::array<FTableSchema, static_cast<size_t>(ETable::Count)> TableSchemas{{
+	{ETable::LimitBonus, "limit_bonus_param.tbl", 84, 52, 12, EStateFile::LimitBonus, "limit_bonus"},
+	{ETable::SigilStatus, "skill_status.tbl", 52, 40, 0, EStateFile::SigilEdits, {}},
+	{ETable::SkillboardActions, "skillboard_effect_action_parts.tbl", 136, 72, 32, EStateFile::Skillboard, "skillboard"},
 }};
 
-std::span<const FTableSchema> FTableSchema::Supported()
+const FTableSchema& FTableSchema::ForEditor(EStateFile File)
 {
-	return TableSchemas;
+	for (const FTableSchema& Schema : TableSchemas)
+	{
+		if (Schema.Editor == File)
+		{
+			return Schema;
+		}
+	}
+
+	throw std::logic_error("Unknown table editor.");
 }
 
 const FTableSchema& FTableSchema::Get(ETable Table)
@@ -22,23 +30,39 @@ const FTableSchema& FTableSchema::Get(ETable Table)
 	return TableSchemas.at(static_cast<size_t>(Table));
 }
 
+std::span<const FTableSchema> FTableSchema::Supported()
+{
+	return TableSchemas;
+}
+
 std::string FTableSchema::ArchivePath() const
 {
 	return "system/table/" + std::string(Name);
 }
 
+bool FTableSchema::IsEditableKey(uint64_t Key, const FTableEditKeys& Keys) const
+{
+	// The sigil editor shows imported keys and levels even when its text catalog has no label.
+	const uint32_t Hash = static_cast<uint32_t>(Key);
+	return Hash != 0 && (Type == ETable::SigilStatus || Keys.contains(Hash));
+}
+
 bool FTableSchema::IsValueField(size_t Offset) const
 {
-	return Editor && Offset >= ValueOffset && Offset < ValueOffset + 10 * sizeof(float);
+	const size_t Slots = Type == ETable::LimitBonus ? 1 : 10;
+	return Offset % sizeof(float) == 0 && Offset >= ValueOffset && Offset < ValueOffset + Slots * sizeof(float);
 }
 
 static uint64_t EditIdentity(const FValue& Edit, EStateFile File);
+static bool KeepCharacter(const FValue& Character, std::vector<std::string> Keys, std::set<std::vector<std::string>>& Seen);
+static FTableEditKeys LimitBonusKeys(const FValue& Characters, const FValue& Locales);
 static FValue NewEdit(uint64_t Identity, EStateFile File);
+static FTableEditKeys SkillboardKeys(const FValue& Characters);
 
 FValue FTableEdit::ExtractImported(const FTableSchema& Schema, const FValue& Delta)
 {
 	FValue Result = FValue::array();
-	if (!Schema.Editor || Delta.is_null())
+	if (Delta.is_null())
 	{
 		return Result;
 	}
@@ -65,7 +89,7 @@ FValue FTableEdit::ExtractImported(const FTableSchema& Schema, const FValue& Del
 			std::map<uint64_t, FValue>::iterator Found = Edits.find(Key);
 			if (Found == Edits.end())
 			{
-				Found = Edits.emplace(Key, NewEdit(Key, *Schema.Editor)).first;
+				Found = Edits.emplace(Key, NewEdit(Key, Schema.Editor)).first;
 			}
 
 			FValue& Cell = Found->second["values"][Slot];
@@ -84,6 +108,80 @@ FValue FTableEdit::ExtractImported(const FTableSchema& Schema, const FValue& Del
 	}
 
 	return Result;
+}
+
+FValue FTableEdit::FilterEdits(const FTableSchema& Schema, const FValue& Edits, const FTableEditKeys& Keys)
+{
+	FState::ValidateEdits(Edits, Schema.Editor);
+	FValue Result = FValue::array();
+	for (const FValue& Edit : Edits)
+	{
+		if (!Schema.IsEditableKey(EditIdentity(Edit, Schema.Editor), Keys))
+		{
+			continue;
+		}
+
+		FValue Kept = Edit;
+		FValue& Values = Kept.at("values");
+		if (Schema.Type == ETable::LimitBonus && Values.size() > 1)
+		{
+			Values.erase(Values.begin() + 1, Values.end());
+		}
+
+		Result.push_back(std::move(Kept));
+	}
+
+	return Result;
+}
+
+FValue FTableEdit::FilterImport(const FTableSchema& Schema, const FValue& Delta, const FTableEditKeys& Keys)
+{
+	if (Delta.is_null())
+	{
+		return nullptr;
+	}
+
+	FValue Changes = FValue::array();
+	for (const FValue& Row : Delta.at("changes"))
+	{
+		const uint64_t Key = Row.at("key").get<uint64_t>();
+		if (!Schema.IsEditableKey(Key, Keys))
+		{
+			continue;
+		}
+
+		FValue Words = FValue::array();
+		for (const FValue& Word : Row.at("words"))
+		{
+			if (Schema.IsValueField(Word.at(0).get<size_t>()) && std::isfinite(std::bit_cast<float>(Word.at(2).get<uint32_t>())))
+			{
+				Words.push_back(Word);
+			}
+		}
+
+		if (!Words.empty())
+		{
+			Changes.push_back({{"row", Row.at("row")}, {"key", Key}, {"words", std::move(Words)}});
+		}
+	}
+
+	return {{"rowCount", Delta.at("rowCount")}, {"changes", std::move(Changes)}};
+}
+
+FTableEditKeys FTableEdit::LoadKeys(const FTableSchema& Schema, const FPath& Assets)
+{
+	if (Schema.Catalog.empty())
+	{
+		return {};
+	}
+
+	const FValue Catalog = FFiles::ReadDocument(Assets / FFiles::FromUtf8(std::string(Schema.Catalog) + ".yaml"));
+	if (Schema.Type == ETable::LimitBonus)
+	{
+		return LimitBonusKeys(Catalog.at("characters"), FFiles::ReadDocument(Assets / "limit_bonus.lang.yaml"));
+	}
+
+	return SkillboardKeys(Catalog);
 }
 
 FValue FTableEdit::MergeImport(const FValue& Edits, const FValue& Previous, const FValue& Incoming, EStateFile File)
@@ -106,7 +204,7 @@ FValue FTableEdit::MergeImport(const FValue& Edits, const FValue& Previous, cons
 
 		FValue& Values = Result[Find->second].at("values");
 		const FValue& OldValues = Old.at("values");
-		for (size_t Slot = 0; Slot < Values.size(); ++Slot)
+		for (size_t Slot = 0; Slot < std::min(Values.size(), OldValues.size()); ++Slot)
 		{
 			if (!OldValues[Slot].is_null() && Values[Slot] == OldValues[Slot])
 			{
@@ -142,6 +240,36 @@ FValue FTableEdit::MergeImport(const FValue& Edits, const FValue& Previous, cons
 	}
 
 	return Result;
+}
+
+bool FTableEdit::MigrateLegacy(const FTableSchema& Schema, FValue& Document, const FValue& Workspace, const FTableEditKeys& Keys)
+{
+	if (Document.contains("last_import") || Workspace.empty())
+	{
+		return false;
+	}
+
+	const std::string_view Key = FState::FileStem(Schema.Editor);
+	const FValue::const_iterator Editors = Workspace.find("edits");
+	const FValue::const_iterator Tables = Workspace.find("tables");
+	const bool HasEdits = Editors != Workspace.end() && Editors->contains(Key);
+	const bool HasTable = Tables != Workspace.end() && Tables->contains(Schema.Name);
+	if (!HasEdits && !HasTable)
+	{
+		return false;
+	}
+
+	FValue Imported = HasTable ? ExtractImported(Schema, FilterImport(Schema, Tables->at(Schema.Name), Keys)) : FValue::array();
+	const FValue& Saved = HasEdits ? Editors->at(Key) : Document.at("edits");
+	FValue Edits = Saved.is_null() ? FValue::array() : FilterEdits(Schema, Saved, Keys);
+	if (!HasEdits)
+	{
+		Edits = MergeImport(Edits, FValue::array(), Imported, Schema.Editor);
+	}
+
+	Document["edits"] = std::move(Edits);
+	Document["last_import"] = std::move(Imported);
+	return true;
 }
 
 std::vector<FTableEdit> FTableEdit::Parse(const FValue& Edits, EStateFile File)
@@ -254,59 +382,75 @@ void FTable::ApplyEdits(std::span<const FTableEdit> Edits)
 		{
 			for (unsigned Slot = 0; Slot < Edit.Values.size(); ++Slot)
 			{
-				if (Edit.Mask & (1u << Slot))
+				const size_t Offset = Schema.ValueOffset + Slot * sizeof(float);
+				if ((Edit.Mask & (1u << Slot)) && Schema.IsValueField(Offset))
 				{
-					WriteWord(Match->second, Schema.ValueOffset + Slot * sizeof(float), std::bit_cast<uint32_t>(Edit.Values[Slot]));
+					WriteWord(Match->second, Offset, std::bit_cast<uint32_t>(Edit.Values[Slot]));
 				}
 			}
 		}
 	}
 }
 
-void FTable::ApplyImport(const FValue& Delta, bool ValuesAreEdits)
+std::vector<FTableEdit> FTable::ChangedValuesFrom(const FTable& Previous, std::span<const FTableEdit> Pending) const
 {
-	if (Delta.at("rowCount").get<size_t>() != Rows)
+	if (Schema.Type != Previous.Schema.Type || Rows != Previous.Rows)
 	{
-		throw std::runtime_error(std::string(Schema.Name) + ": imported rows target a different game table.");
+		throw std::runtime_error(std::string(Schema.Name) + ": live edits require matching table layouts.");
 	}
 
-	for (const FValue& Change : Delta.at("changes"))
+	std::unordered_map<uint64_t, uint16_t> PendingMasks;
+	for (const FTableEdit& Edit : Pending)
 	{
-		const size_t Row = Change.at("row").get<size_t>();
-		if (Row >= Rows || Change.at("key").get<uint64_t>() != RowKey(Row))
+		const uint64_t Key = Edit.Key | (static_cast<uint64_t>(Edit.Level) << 32);
+		PendingMasks[Key] |= Edit.Mask;
+	}
+
+	std::unordered_set<uint64_t> Seen;
+	Seen.reserve(Rows);
+	std::vector<FTableEdit> Result;
+	for (size_t Row = 0; Row < Rows; ++Row)
+	{
+		const uint64_t Key = RowKey(Row);
+		if (Key != Previous.RowKey(Row))
 		{
-			throw std::runtime_error(std::string(Schema.Name) + ": imported row identity mismatch.");
+			throw std::runtime_error(std::string(Schema.Name) + ": live edit row identity changed.");
 		}
 
-		for (const FValue& Word : Change.at("words"))
+		if (!Seen.insert(Key).second)
 		{
-			const size_t Offset = Word.at(0).get<size_t>();
-			const uint32_t Old = Word.at(1).get<uint32_t>();
-			const uint32_t New = Word.at(2).get<uint32_t>();
-			if (Offset >= Schema.RowSize || Offset % sizeof(uint32_t) ||
-				Offset == Schema.KeyOffset || (Schema.Type == ETable::SigilStatus && Offset == 48))
+			continue;
+		}
+
+		FTableEdit Edit;
+		Edit.Key = static_cast<uint32_t>(Key);
+		Edit.Level = static_cast<uint32_t>(Key >> 32);
+		const std::unordered_map<uint64_t, uint16_t>::const_iterator Found = PendingMasks.find(Key);
+		const uint16_t Mask = Found == PendingMasks.end() ? 0 : Found->second;
+		for (size_t Slot = 0; Slot < Edit.Values.size(); ++Slot)
+		{
+			const size_t Offset = Schema.ValueOffset + Slot * sizeof(float);
+			if (!Schema.IsValueField(Offset))
 			{
-				throw std::runtime_error(std::string(Schema.Name) + ": invalid imported field.");
+				break;
 			}
 
-			const uint32_t Current = ReadWord(Row, Offset);
-			if (Current != Old && Current != New)
+			const uint32_t Value = ReadWord(Row, Offset);
+			const uint16_t Bit = static_cast<uint16_t>(1u << Slot);
+			if ((Mask & Bit) || Value != Previous.ReadWord(Row, Offset))
 			{
-				throw std::runtime_error(std::string(Schema.Name) + ": the game changed an imported field.");
+				Edit.Mask |= Bit;
+				Edit.Values[Slot] = std::bit_cast<float>(Value);
 			}
+		}
+
+		if (Edit.Mask)
+		{
+			Result.push_back(Edit);
 		}
 	}
 
-	for (const FValue& Change : Delta.at("changes"))
-	{
-		const size_t Row = Change.at("row").get<size_t>();
-		for (const FValue& Word : Change.at("words"))
-		{
-			const size_t Offset = Word.at(0).get<size_t>();
-			const size_t Value = ValuesAreEdits && Schema.IsValueField(Offset) ? 1u : 2u;
-			WriteWord(Row, Offset, Word.at(Value).get<uint32_t>());
-		}
-	}
+	return Result;
 }
 
 float FTable::ReadValue(size_t Row, unsigned Value) const
@@ -346,15 +490,71 @@ void FTable::WriteWord(size_t Row, size_t Offset, uint32_t Word)
 
 	std::memcpy(Data.data() + sizeof(uint64_t) + Row * Schema.RowSize + Offset, &Word, sizeof(Word));
 }
+
 static uint64_t EditIdentity(const FValue& Edit, EStateFile File)
 {
 	const uint32_t Level = File == EStateFile::SigilEdits ? Edit.at("level").get<uint32_t>() : 0;
 	return FState::ParseHash(Edit.at("key").get_ref<const std::string&>()) | (static_cast<uint64_t>(Level) << 32);
 }
 
+static bool KeepCharacter(const FValue& Character, std::vector<std::string> Keys, std::set<std::vector<std::string>>& Seen)
+{
+	std::ranges::sort(Keys);
+	const std::string& Id = Character.at("id").get_ref<const std::string&>();
+	return Seen.emplace(std::move(Keys)).second || Id == "PL0000" || Id == "PL0100";
+}
+
+static FTableEditKeys LimitBonusKeys(const FValue& Characters, const FValue& Locales)
+{
+	std::set<std::vector<std::string>> Seen;
+	FTableEditKeys Keys;
+	const FValue Empty = FValue::object();
+	for (const FValue& Character : Characters)
+	{
+		const FValue& Bonuses = Character.at("bonuses");
+		std::vector<std::string> Params;
+		for (const FValue& Bonus : Bonuses)
+		{
+			for (const FValue& Param : Bonus.at("params"))
+			{
+				Params.push_back(Param.at("key").get<std::string>());
+			}
+		}
+
+		if (!KeepCharacter(Character, std::move(Params), Seen))
+		{
+			continue;
+		}
+
+		for (const char* Language : {"zh", "en", "ja", "ko"})
+		{
+			const FValue::const_iterator Locale = Locales.find(Language);
+			const FValue& Names = Locale == Locales.end() ? Empty : Locale->at("bonuses");
+			std::set<std::string, std::less<>> Visible;
+			for (const FValue& Bonus : Bonuses)
+			{
+				const std::string& Key = Bonus.at("key").get_ref<const std::string&>();
+				if (!Visible.insert(Names.value(Key, Key)).second)
+				{
+					continue;
+				}
+
+				const FValue& Values = Bonus.at("params");
+				for (size_t Slot = 0; Slot < (std::min)(Values.size(), size_t{3}); ++Slot)
+				{
+					Keys.insert(FState::ParseHash(Values[Slot].at("key").get_ref<const std::string&>()));
+				}
+			}
+		}
+	}
+
+	return Keys;
+}
+
 static FValue NewEdit(uint64_t Identity, EStateFile File)
 {
-	FValue Edit = {{"key", FState::PrintHash(static_cast<uint32_t>(Identity))}, {"values", std::vector<FValue>(10)}};
+	const size_t Slots = File == EStateFile::LimitBonus ? 1 : 10;
+	FValue Edit = {{"key", FState::PrintHash(static_cast<uint32_t>(Identity))}, {"values", std::vector<FValue>(Slots)}};
 	if (File == EStateFile::SigilEdits)
 	{
 		Edit["enabled"] = true;
@@ -362,4 +562,54 @@ static FValue NewEdit(uint64_t Identity, EStateFile File)
 	}
 
 	return Edit;
+}
+
+static FTableEditKeys SkillboardKeys(const FValue& Characters)
+{
+	std::set<std::vector<std::string>> Seen;
+	FTableEditKeys Keys;
+	for (const FValue& Character : Characters)
+	{
+		std::vector<const FValue*> Rows;
+		for (const FValue& Type : Character.at("types"))
+		{
+			for (const FValue& Row : Type.at("rows"))
+			{
+				Rows.push_back(&Row);
+			}
+
+			for (const FValue& Tier : Type.at("skills"))
+			{
+				for (const FValue& Row : Tier.at("rows"))
+				{
+					Rows.push_back(&Row);
+				}
+			}
+		}
+
+		std::vector<std::string> Params;
+		for (const FValue* Row : Rows)
+		{
+			Params.push_back(Row->at("key").get<std::string>());
+		}
+
+		if (!KeepCharacter(Character, std::move(Params), Seen))
+		{
+			continue;
+		}
+
+		for (const FValue* Row : Rows)
+		{
+			Keys.insert(FState::ParseHash(Row->at("key").get_ref<const std::string&>()));
+			if (const FValue::const_iterator More = Row->find("more"); More != Row->end())
+			{
+				for (const FValue& Param : *More)
+				{
+					Keys.insert(FState::ParseHash(Param.at("key").get_ref<const std::string&>()));
+				}
+			}
+		}
+	}
+
+	return Keys;
 }

@@ -60,6 +60,8 @@ private:
 	uintptr_t ActorPhaseReturn = 0;
 	uintptr_t ActorTablesAddress = 0;
 	uintptr_t ProgressionAddress = 0;
+	FMasteryBinding ActorLayout;
+	FMasteryActivityBinding ActivityLayout;
 	FActivateFunction Activate = nullptr;
 	FDeactivateFunction Deactivate = nullptr;
 	std::atomic<std::shared_ptr<const FMasterySelections>> Selections;

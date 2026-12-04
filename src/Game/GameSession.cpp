@@ -1,22 +1,19 @@
 #include "GameSession.h"
 
+#include "ActionMessage.h"
 #include "MasteryActivity.h"
 #include "MasteryRuntime.h"
 
 #include "native_api.h"
 #include "native_internal.h"
 
-#include <ShellApi.h>
 #include <algorithm>
-#include <bit>
 #include <chrono>
+#include <condition_variable>
 #include <format>
-#include <unordered_map>
-
-static constexpr wchar_t ToolWindowProperty[] = L"GBFR.SigilLoadout.WinUI.Window";
-
-static BOOL CALLBACK FindToolWindow(HWND Window, LPARAM Result);
-static std::vector<FTableEdit> ChangedValues(const FTable& Baseline, const FTable& Desired, std::span<const FTableEdit> Prior);
+#include <functional>
+#include <mutex>
+#include <set>
 
 FBytes FGameFileAccess::ReadEffective(const std::string& Name) const
 {
@@ -40,7 +37,7 @@ void FGameFileAccess::Register(const std::string& Name, const FBytes& Bytes) con
 }
 
 FGameSession::FGameSession(FPath ModDirectory, FGameFileAccess Files)
-	: ModDirectory(std::move(ModDirectory)), Files(Files)
+	: ModDirectory(std::move(ModDirectory)), State(this->ModDirectory), Files(Files)
 {
 }
 
@@ -57,6 +54,15 @@ void FGameSession::Start()
 {
 	try
 	{
+		State.MigrateImports(ModDirectory / "assets");
+	}
+	catch (const std::exception& Error)
+	{
+		gbfr::native::Log(Error.what());
+	}
+
+	try
+	{
 		PrepareMasteries();
 	}
 	catch (const std::exception& Error)
@@ -64,7 +70,9 @@ void FGameSession::Start()
 		gbfr::native::Log(Error.what());
 	}
 
-	RefreshAll();
+	RegisterActionMessages(EStateFile::ActionEdits);
+	RegisterActionMessages(EStateFile::GlobalParamEdits);
+	RefreshAll(true);
 	Worker = std::jthread(&FGameSession::WorkerMain, this);
 }
 
@@ -91,27 +99,45 @@ void FGameSession::ApplyHotTables()
 			continue;
 		}
 
-		bool Retry = false;
+		size_t Completed = 0;
 		for (const FTableEdit& Edit : Data.PendingValues)
 		{
 			const int Result = Table == ETable::LimitBonus
 				? GBFR20_SetLimitBonusLevels(Edit.Key, Edit.Mask, Edit.Values.data())
 				: GBFR20_SetSkillboardValues(Edit.Key, Edit.Mask, Edit.Values.data());
-			Retry |= Result == GBFR20_TABLE_BUFFER_UNREADABLE || Result == GBFR20_TABLE_NOT_READY ||
-				(Table == ETable::SkillboardActions && Result == GBFR20_TABLE_SLOT_UNRESOLVED);
+			if (Result == GBFR20_TABLE_BUFFER_UNREADABLE || Result == GBFR20_TABLE_NOT_READY ||
+				(Table == ETable::SkillboardActions && Result == GBFR20_TABLE_SLOT_UNRESOLVED))
+			{
+				// Readiness is shared by all keys in this table.
+				break;
+			}
+
+			++Completed;
 		}
 
-		Data.Pending = Retry;
-		if (Table == ETable::LimitBonus && !Retry)
+		if (Table == ETable::LimitBonus && Completed != Data.PendingValues.size())
 		{
-			gbfr::native::Log(std::format("Updated {} character enhancement parameter keys.", Data.PendingValues.size()));
+			// This table has no registered replacement. A new buffer needs the whole batch.
+			continue;
+		}
+
+		Data.PendingValues.erase(Data.PendingValues.begin(), Data.PendingValues.begin() + Completed);
+		Data.Pending = !Data.PendingValues.empty();
+		if (Table == ETable::LimitBonus && Completed)
+		{
+			gbfr::native::Log(std::format("Updated {} character enhancement parameter keys.", Completed));
 		}
 	}
 }
 
-void FGameSession::ApplyLoadout()
+bool FGameSession::ApplyLoadout()
 {
-	const FLoadout Loadout = FState::ParseLoadout(State.Read(EStateFile::Loadout));
+	FLoadout Loadout = FState::ParseLoadout(State.Read(EStateFile::Loadout));
+	if (Loadout == AppliedLoadout)
+	{
+		return false;
+	}
+
 	std::vector<GBFR20_TemplateSlot> Slots;
 	std::vector<GBFR20_ExclusiveOverride> Overrides;
 	Slots.reserve(Loadout.Slots.size());
@@ -127,16 +153,25 @@ void FGameSession::ApplyLoadout()
 		Overrides.push_back({Toggle.Character, Toggle.Skill, 1, {}});
 	}
 
-	if (GBFR20_ApplyLoadout(Slots.data(), static_cast<uint32_t>(Slots.size()), Overrides.data(),
-		static_cast<uint32_t>(Overrides.size())) != 0)
+	if (!GBFR20_ApplyLoadout(Slots.data(), static_cast<uint32_t>(Slots.size()), Overrides.data(),
+		static_cast<uint32_t>(Overrides.size())))
 	{
-		gbfr::native::Log("Additional sigil selections loaded.");
+		return false;
 	}
+
+	AppliedLoadout = std::move(Loadout);
+	gbfr::native::Log("Additional sigil selections loaded.");
+	return true;
 }
 
-void FGameSession::ApplyMasteries()
+bool FGameSession::ApplyMasteries()
 {
-	const FValue Characters = State.Read(EStateFile::ExtraMasteries).at("characters");
+	FValue Characters = State.Read(EStateFile::ExtraMasteries).at("characters");
+	if (Characters == AppliedMasteries)
+	{
+		return false;
+	}
+
 	if (Characters.empty())
 	{
 		FMasteryRuntime::Get().Clear();
@@ -147,7 +182,8 @@ void FGameSession::ApplyMasteries()
 		FMasteryRuntime::Get().Configure(MasteryCatalog->Select(Characters));
 	}
 
-	gbfr::native::RebuildPartyStatusesOnce();
+	AppliedMasteries = std::move(Characters);
+	return true;
 }
 
 void FGameSession::PrepareMasteries()
@@ -161,19 +197,29 @@ void FGameSession::PrepareMasteries()
 	FMasteryRuntime::Get().Prepare();
 }
 
-void FGameSession::RefreshAll()
+void FGameSession::RefreshAll(bool Startup)
 {
-	std::array<bool, 7> Changed{};
-	for (size_t Index = 0; Index < Changed.size(); ++Index)
+	using FClock = std::chrono::steady_clock;
+	const FClock::time_point Now = FClock::now();
+	static constexpr std::array WatchedFiles{
+		EStateFile::Loadout, EStateFile::SigilEdits, EStateFile::LimitBonus, EStateFile::Skillboard,
+		EStateFile::LegacyImports, EStateFile::ExtraMasteries,
+	};
+	bool Queued = false;
+	for (EStateFile File : WatchedFiles)
 	{
 		try
 		{
-			const EStateFile File = static_cast<EStateFile>(Index);
+			const size_t Index = static_cast<size_t>(File);
 			FPath Path = State.ExistingPath(File);
 			const std::filesystem::file_time_type Stamp = Path.empty() ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(Path);
 			const std::pair<FPath, std::filesystem::file_time_type> Version(std::move(Path), Stamp);
-			Changed[Index] = Version != Observed[Index];
-			Observed[Index] = Version;
+			if (Version != Observed[Index])
+			{
+				Observed[Index] = Version;
+				PendingFiles[Index] = true;
+				Queued = true;
+			}
 		}
 		catch (const std::exception& Error)
 		{
@@ -181,21 +227,32 @@ void FGameSession::RefreshAll()
 		}
 	}
 
+	if (Queued)
+	{
+		if (EditBatchStarted == FClock::time_point())
+		{
+			EditBatchStarted = Now;
+		}
+
+		ApplyEditsAfter = std::min(Now + std::chrono::milliseconds(350), EditBatchStarted + std::chrono::seconds(2));
+	}
+
+	if (!Startup && Now < ApplyEditsAfter)
+	{
+		return;
+	}
+
+	const std::array<bool, StateFileCount> Changed = PendingFiles;
+	PendingFiles.fill(false);
+	ApplyEditsAfter = {};
+	EditBatchStarted = {};
+
+	bool Rebuild = false;
 	try
 	{
-		if (Changed[static_cast<size_t>(EStateFile::Loadout)])
-		{
-			ApplyLoadout();
-		}
-
-		if (Changed[static_cast<size_t>(EStateFile::Settings)])
-		{
-			RefreshSettings();
-		}
-
 		if (Changed[static_cast<size_t>(EStateFile::ExtraMasteries)])
 		{
-			ApplyMasteries();
+			Rebuild = ApplyMasteries();
 		}
 	}
 	catch (const std::exception& Error)
@@ -203,21 +260,45 @@ void FGameSession::RefreshAll()
 		gbfr::native::Log(Error.what());
 	}
 
-	const bool ImportsChanged = Changed[static_cast<size_t>(EStateFile::Imports)];
+	try
+	{
+		if (Changed[static_cast<size_t>(EStateFile::Loadout)] && ApplyLoadout())
+		{
+			// Applying a new loadout already refreshes the party using the current masteries.
+			Rebuild = false;
+		}
+	}
+	catch (const std::exception& Error)
+	{
+		gbfr::native::Log(Error.what());
+	}
+
+	if (Rebuild)
+	{
+		try
+		{
+			gbfr::native::RebuildPartyStatusesOnce();
+		}
+		catch (const std::exception& Error)
+		{
+			gbfr::native::Log(Error.what());
+		}
+	}
+
+	const bool ImportsChanged = Changed[static_cast<size_t>(EStateFile::LegacyImports)];
 	if (ImportsChanged || Changed[static_cast<size_t>(EStateFile::LimitBonus)] ||
 		Changed[static_cast<size_t>(EStateFile::SigilEdits)] || Changed[static_cast<size_t>(EStateFile::Skillboard)])
 	{
 		try
 		{
-			const FValue Workspace = State.Read(EStateFile::Imports);
+			const FValue LegacyImports = State.Read(EStateFile::LegacyImports);
 			for (const FTableSchema& Schema : FTableSchema::Supported())
 			{
-				const std::optional<EStateFile> Editor = Schema.Editor;
-				if (ImportsChanged || (Editor && Changed[static_cast<size_t>(*Editor)]))
+				if (ImportsChanged || Changed[static_cast<size_t>(Schema.Editor)])
 				{
 					try
 					{
-						ReloadTable(Schema.Type, Workspace);
+						ReloadTable(Schema, LegacyImports);
 					}
 					catch (const std::exception& Error)
 					{
@@ -250,7 +331,7 @@ void FGameSession::RefreshMasteryActivity()
 		FValue Active = FMasteryRuntime::Get().ReadNativeMasteries(*MasteryCatalog);
 		if (Active != PublishedMasteries)
 		{
-			FMasteryActivity::Publish(State.GetDirectory(), Active);
+			FMasteryActivity::Publish(FFiles::CacheDirectory(ModDirectory), Active);
 			PublishedMasteries = std::move(Active);
 		}
 	}
@@ -260,33 +341,75 @@ void FGameSession::RefreshMasteryActivity()
 	}
 }
 
-void FGameSession::RefreshSettings()
+void FGameSession::RegisterActionMessages(EStateFile File)
 {
-	const int Key = State.Read(EStateFile::Settings).value("hotkey", static_cast<int>(VK_F1));
-	if (Key >= VK_F1 && Key <= VK_F12)
+	try
 	{
-		VirtualKey = Key;
+		const bool Character = File == EStateFile::ActionEdits;
+		const FValue Edits = State.ReadEdits(File);
+		std::set<std::string, std::less<>> MessageNames;
+		for (const FValue& Edit : Edits)
+		{
+			if (!Edit.at("value").is_null())
+			{
+				MessageNames.emplace(Edit.at(Character ? "char" : "table").get_ref<const std::string&>());
+			}
+		}
+
+		for (const std::string& Table : MessageNames)
+		{
+			try
+			{
+				const std::string Name = Character ? FActionMessage::ActionEntry(Table) : FActionMessage::GlobalTableName(Table);
+				const FMessagePack Original(Files.ReadEffective(Name));
+				const FActionMessageEdits Result = Character
+					? FActionMessage::BuildCharacter(Table, Original, Edits, true)
+					: FActionMessage::BuildGlobal(Table, Original, Edits, FActionMessage::GlobalEdits(Table, Edits), true);
+				if (!Result.Output.empty())
+				{
+					Files.Register(Name, Result.Output);
+					IndexDirty = true;
+				}
+			}
+			catch (const std::exception& Error)
+			{
+				gbfr::native::Log(std::format("{}: {}", Table, Error.what()));
+			}
+		}
+	}
+	catch (const std::exception& Error)
+	{
+		gbfr::native::Log(std::format("{}: {}", FState::FileStem(File), Error.what()));
 	}
 }
 
-void FGameSession::ReloadTable(ETable Table, const FValue& Workspace)
+void FGameSession::ReloadTable(const FTableSchema& Schema, const FValue& LegacyImports)
 {
+	const ETable Table = Schema.Type;
 	FTableState& Data = Tables.at(static_cast<size_t>(Table));
-	const FTableSchema& Schema = FTableSchema::Get(Table);
-	const FValue& Imports = Workspace.at("tables");
-	const FValue Delta = Imports.value(Schema.Name, FValue());
-	const FValue DesiredEdits = Schema.Editor ? State.ReadEdits(*Schema.Editor, Workspace) : FValue::array();
-	if (Data.LastImport == Delta && Data.LastEdits == DesiredEdits)
+	FValue Document = State.Read(Schema.Editor);
+	if (!Data.EditorKeys)
+	{
+		if (LegacyImports.empty() && Document.at("edits").empty())
+		{
+			return;
+		}
+
+		Data.EditorKeys = FTableEdit::LoadKeys(Schema, ModDirectory / "assets");
+	}
+
+	FTableEdit::MigrateLegacy(Schema, Document, LegacyImports, *Data.EditorKeys);
+	FValue DesiredEdits = FTableEdit::FilterEdits(Schema, Document.at("edits"), *Data.EditorKeys);
+	if (Data.LastEdits == DesiredEdits)
 	{
 		return;
 	}
 
-	const std::vector<FTableEdit> Edits = Schema.Editor
-		? FTableEdit::Parse(DesiredEdits, *Schema.Editor) : std::vector<FTableEdit>();
+	const std::vector<FTableEdit> Edits = FTableEdit::Parse(DesiredEdits, Schema.Editor);
 
-	const bool HasImport = !Delta.is_null() && !Delta.at("changes").empty();
-	if (!HasImport && Edits.empty() && Data.Desired.empty())
+	if (Edits.empty() && Data.Desired.empty())
 	{
+		Data.LastEdits = std::move(DesiredEdits);
 		return;
 	}
 
@@ -297,11 +420,6 @@ void FGameSession::ReloadTable(ETable Table, const FValue& Workspace)
 
 	const FTable Base(Table, Data.Baseline);
 	FTable Next = Base;
-	if (HasImport)
-	{
-		Next.ApplyImport(Delta, true);
-	}
-
 	if (!Edits.empty())
 	{
 		Next.ApplyEdits(Edits);
@@ -309,26 +427,36 @@ void FGameSession::ReloadTable(ETable Table, const FValue& Workspace)
 
 	if (Next.GetBytes() == Data.Desired || (Data.Desired.empty() && Next.GetBytes() == Data.Baseline))
 	{
-		Data.LastImport = Delta;
-		Data.LastEdits = DesiredEdits;
+		Data.LastEdits = std::move(DesiredEdits);
 		return;
 	}
 
-	if (Table != ETable::LimitBonus || HasImport || Data.Registered)
+	if (Table != ETable::LimitBonus)
 	{
 		Files.Register(Schema.ArchivePath(), Next.GetBytes());
 		IndexDirty |= !Data.Registered;
 		Data.Registered = true;
 	}
 
-	if (Table == ETable::LimitBonus || Table == ETable::SkillboardActions)
+	if (Table == ETable::LimitBonus)
 	{
-		Data.PendingValues = ChangedValues(Base, Next, Data.PriorValues);
-		Data.PriorValues = ChangedValues(Base, Next, {});
+		Data.PendingValues = Next.ChangedValuesFrom(Base, Data.PriorValues);
+		Data.PriorValues = Next.ChangedValuesFrom(Base);
+	}
+	else if (Table == ETable::SkillboardActions)
+	{
+		if (Data.Desired.empty())
+		{
+			Data.PendingValues = Next.ChangedValuesFrom(Base);
+		}
+		else
+		{
+			const FTable Previous(Table, Data.Desired);
+			Data.PendingValues = Next.ChangedValuesFrom(Previous, Data.PendingValues);
+		}
 	}
 
-	Data.LastImport = Delta;
-	Data.LastEdits = DesiredEdits;
+	Data.LastEdits = std::move(DesiredEdits);
 	Data.Desired = Next.GetBytes();
 	Data.Pending = Table == ETable::SigilStatus || !Data.PendingValues.empty();
 	gbfr::native::Log(std::format("Merged {} with {} explicit parameter edits.", Schema.Name, Edits.size()));
@@ -336,131 +464,36 @@ void FGameSession::ReloadTable(ETable Table, const FValue& Workspace)
 
 void FGameSession::Run(std::stop_token Stop)
 {
-	uint64_t LastRead = 0;
-	uint64_t LastLive = 0;
+	using FClock = std::chrono::steady_clock;
+	constexpr std::chrono::milliseconds ReadInterval(500);
+	constexpr std::chrono::seconds LiveInterval(2);
+	FClock::time_point NextRead = FClock::now();
+	FClock::time_point NextLive = NextRead;
+	std::mutex WaitMutex;
+	std::unique_lock Guard(WaitMutex);
+	std::condition_variable_any Wake;
+
 	while (!Stop.stop_requested())
 	{
-		PollHotkey();
-		const uint64_t Now = GetTickCount64();
-		if (Now - LastRead >= 500)
+		const FClock::time_point Now = FClock::now();
+		if (Now >= NextRead)
 		{
 			RefreshAll();
-			LastRead = Now;
+			NextRead = Now + ReadInterval;
 		}
 
-		if (Now - LastLive >= 2000)
+		if (Now >= NextLive)
 		{
 			ApplyHotTables();
 			RefreshMasteryActivity();
-			LastLive = Now;
+			NextLive = Now + LiveInterval;
 		}
 
-		std::this_thread::sleep_for(std::chrono::milliseconds(45));
-	}
-}
-
-void FGameSession::PollHotkey()
-{
-	const bool Pressed = (GetAsyncKeyState(VirtualKey) & 0x8000) != 0;
-	const bool Triggered = Pressed && !KeyDown;
-	KeyDown = Pressed;
-	if (!Triggered)
-	{
-		return;
-	}
-
-	const HWND Foreground = GetForegroundWindow();
-	DWORD Owner = 0;
-	GetWindowThreadProcessId(Foreground, &Owner);
-	if (GetPropW(Foreground, ToolWindowProperty))
-	{
-		ShowWindowAsync(Foreground, SW_MINIMIZE);
-		return;
-	}
-
-	if (Owner != GetCurrentProcessId())
-	{
-		return;
-	}
-
-	HWND Existing = nullptr;
-	EnumWindows(&FindToolWindow, reinterpret_cast<LPARAM>(&Existing));
-	if (Existing)
-	{
-		if (IsIconic(Existing))
-		{
-			ShowWindowAsync(Existing, SW_RESTORE);
-		}
-
-		SetForegroundWindow(Existing);
-		return;
-	}
-
-	const FPath Tool = ModDirectory / "SigilLoadout.exe";
-	const HINSTANCE Result = ShellExecuteW(nullptr, L"open", Tool.c_str(), nullptr, ModDirectory.c_str(), SW_SHOWNORMAL);
-	if (reinterpret_cast<INT_PTR>(Result) <= 32)
-	{
-		gbfr::native::Log("Cannot launch SigilLoadout.exe.");
+		Wake.wait_until(Guard, Stop, std::min(NextRead, NextLive), std::bind_front(&std::stop_token::stop_requested, Stop));
 	}
 }
 
 void FGameSession::WorkerMain(std::stop_token Stop, FGameSession* Session)
 {
 	Session->Run(Stop);
-}
-
-static BOOL CALLBACK FindToolWindow(HWND Window, LPARAM Result)
-{
-	if (GetPropW(Window, ToolWindowProperty))
-	{
-		*reinterpret_cast<HWND*>(Result) = Window;
-		return FALSE;
-	}
-
-	return TRUE;
-}
-
-static std::vector<FTableEdit> ChangedValues(const FTable& Baseline, const FTable& Desired, std::span<const FTableEdit> Prior)
-{
-	std::unordered_map<uint64_t, uint16_t> PriorMasks;
-	std::unordered_map<uint64_t, size_t> Index;
-	for (const FTableEdit& Edit : Prior)
-	{
-		PriorMasks.emplace(Edit.Key, Edit.Mask);
-	}
-
-	const size_t Offset = Baseline.GetSchema().ValueOffset;
-	std::vector<FTableEdit> Result;
-	for (size_t Row = 0; Row < Baseline.GetRows(); ++Row)
-	{
-		const uint64_t Key = Baseline.RowKey(Row);
-		const std::pair<std::unordered_map<uint64_t, size_t>::iterator, bool> Added = Index.emplace(Key, Row);
-		if (!Added.second)
-		{
-			continue;
-		}
-
-		FTableEdit Edit;
-		Edit.Key = static_cast<uint32_t>(Key);
-		const std::unordered_map<uint64_t, uint16_t>::const_iterator Found = PriorMasks.find(Key);
-		Edit.Mask = Found == PriorMasks.end() ? 0 : Found->second;
-		for (size_t Slot = 0; Slot < Edit.Values.size(); ++Slot)
-		{
-			const size_t Position = Offset + Slot * sizeof(float);
-			const uint32_t Value = Desired.ReadWord(Row, Position);
-			if (Value != Baseline.ReadWord(Row, Position))
-			{
-				Edit.Mask |= static_cast<uint16_t>(1u << Slot);
-			}
-
-			Edit.Values[Slot] = std::bit_cast<float>(Value);
-		}
-
-		if (Edit.Mask)
-		{
-			Result.push_back(Edit);
-		}
-	}
-
-	return Result;
 }

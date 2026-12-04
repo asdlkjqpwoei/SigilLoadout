@@ -1,9 +1,10 @@
 #include "Archive.h"
 
+#include <Windows.h>
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <lz4.h>
+#include <mutex>
 #include <xxhash.h>
 
 struct FArchiveVector
@@ -12,14 +13,39 @@ struct FArchiveVector
 	size_t Count;
 };
 
+struct FArchiveVolumeVersion
+{
+	DWORD Serial;
+	DWORD IndexHigh;
+	DWORD IndexLow;
+	DWORD TimeHigh;
+	DWORD TimeLow;
+	uint64_t Length;
+
+	bool operator==(const FArchiveVolumeVersion&) const = default;
+};
+
+struct FArchiveChunkCache
+{
+	std::mutex Lock;
+	FArchiveVolumeVersion Version{};
+	uint32_t Chunk = UINT32_MAX;
+	FBytes Bytes;
+};
+
+static constexpr size_t MaxCachedChunkSize = 24 * 1024 * 1024;
+
 template<typename T>
 static T ReadScalar(std::span<const uint8_t> Data, size_t Position);
 
 static FArchiveVector FindVector(std::span<const uint8_t> Data, size_t Root, unsigned Field, size_t Alignment, size_t Width);
 static std::string NormalizeArchivePath(std::string_view GamePath);
+static FBytes ReadVolumeRange(HANDLE Volume, uint64_t Offset, uint32_t Size, std::string_view Name);
+static std::optional<FArchiveVolumeVersion> ReadVolumeVersion(HANDLE Volume, uint64_t Length);
 
 FArchive::FArchive(FPath GameDirectory)
-	: Directory(std::move(GameDirectory)), Index(FFiles::ReadBytes(Directory / "data.i"))
+	: Directory(std::move(GameDirectory)), Index(FFiles::ReadBytes(Directory / "data.i")),
+	Cache(std::make_shared<FArchiveChunkCache>())
 {
 	const size_t Root = ReadScalar<uint32_t>(Index, 0);
 	const FArchiveVector HashEntries = FindVector(Index, Root, 3, 8, 8);
@@ -37,10 +63,106 @@ FArchive::FArchive(FPath GameDirectory)
 	ChunkCount = ChunkEntries.Count;
 }
 
-FBytes FArchive::Read(std::string_view GamePath) const
+bool FArchive::Contains(std::string_view GamePath) const
+{
+	return FindFileOffset(NormalizeArchivePath(GamePath)).has_value();
+}
+
+std::optional<FBytes> FArchive::Find(std::string_view GamePath) const
 {
 	const std::string Name = NormalizeArchivePath(GamePath);
-	const uint64_t Wanted = XXH64(Name.data(), Name.size(), 0);
+	const std::optional<size_t> FileOffset = FindFileOffset(Name);
+	if (!FileOffset)
+	{
+		return {};
+	}
+
+	const uint32_t ChunkNumber = ReadScalar<uint32_t>(Index, *FileOffset);
+	const uint32_t Size = ReadScalar<uint32_t>(Index, *FileOffset + 4);
+	const uint32_t Start = ReadScalar<uint32_t>(Index, *FileOffset + 8);
+	if (ChunkNumber >= ChunkCount)
+	{
+		throw std::runtime_error("Archive file has no chunk: " + Name);
+	}
+
+	const size_t Chunk = Chunks + ChunkNumber * 24;
+	const uint64_t DiskOffset = ReadScalar<uint64_t>(Index, Chunk);
+	const uint32_t Packed = ReadScalar<uint32_t>(Index, Chunk + 8);
+	const uint32_t Unpacked = ReadScalar<uint32_t>(Index, Chunk + 12);
+	const uint8_t Volume = ReadScalar<uint8_t>(Index, Chunk + 22);
+	if (Packed > 256u * 1024u * 1024u || Unpacked > 256u * 1024u * 1024u || Start > Unpacked || Size > Unpacked - Start ||
+		DiskOffset > INT64_MAX)
+	{
+		throw std::runtime_error("Archive chunk dimensions are invalid: " + Name);
+	}
+
+	const FPath VolumePath = Directory / ("data." + std::to_string(Volume));
+	const HANDLE RawVolume = CreateFileW(VolumePath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+		nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (RawVolume == INVALID_HANDLE_VALUE)
+	{
+		throw std::runtime_error("Cannot read archive volume: " + Name);
+	}
+
+	const std::unique_ptr<void, decltype(&CloseHandle)> File(RawVolume, CloseHandle);
+	LARGE_INTEGER Length{};
+	if (!GetFileSizeEx(File.get(), &Length) || Length.QuadPart < 0 || DiskOffset > static_cast<uint64_t>(Length.QuadPart) ||
+		Packed > static_cast<uint64_t>(Length.QuadPart) - DiskOffset)
+	{
+		throw std::runtime_error("Cannot read archive volume: " + Name);
+	}
+
+	if (Packed == Unpacked)
+	{
+		return ReadVolumeRange(File.get(), DiskOffset + Start, Size, Name);
+	}
+
+	const std::optional<FArchiveVolumeVersion> Version = Unpacked <= MaxCachedChunkSize
+		? ReadVolumeVersion(File.get(), static_cast<uint64_t>(Length.QuadPart)) : std::nullopt;
+	if (Version)
+	{
+		const std::lock_guard Guard(Cache->Lock);
+		if (Cache->Chunk == ChunkNumber && Cache->Version == *Version)
+		{
+			return FBytes(Cache->Bytes.begin() + Start, Cache->Bytes.begin() + Start + Size);
+		}
+	}
+
+	const FBytes Bytes = ReadVolumeRange(File.get(), DiskOffset, Packed, Name);
+	FBytes Decoded(Unpacked);
+	const int DecodedSize = LZ4_decompress_safe(reinterpret_cast<const char*>(Bytes.data()),
+		reinterpret_cast<char*>(Decoded.data()), static_cast<int>(Packed), static_cast<int>(Unpacked));
+	if (DecodedSize != static_cast<int>(Unpacked))
+	{
+		throw std::runtime_error("Cannot decompress archive entry: " + Name);
+	}
+
+	FBytes Result(Decoded.begin() + Start, Decoded.begin() + Start + Size);
+	if (Version)
+	{
+		const std::lock_guard Guard(Cache->Lock);
+		Cache->Chunk = ChunkNumber;
+		Cache->Version = *Version;
+		Cache->Bytes = std::move(Decoded);
+	}
+
+	return Result;
+}
+
+FBytes FArchive::Read(std::string_view GamePath) const
+{
+	std::optional<FBytes> Data = Find(GamePath);
+	if (!Data)
+	{
+		throw std::runtime_error("Archive entry not found: " + std::string(GamePath));
+	}
+
+	return std::move(*Data);
+}
+
+std::optional<size_t> FArchive::FindFileOffset(std::string_view NormalizedPath) const
+{
+	const uint64_t Wanted = XXH64(NormalizedPath.data(), NormalizedPath.size(), 0);
 	size_t First = 0;
 	size_t Last = FileCount;
 	while (First < Last)
@@ -58,50 +180,10 @@ FBytes FArchive::Read(std::string_view GamePath) const
 
 	if (First == FileCount || ReadScalar<uint64_t>(Index, Hashes + First * 8) != Wanted)
 	{
-		throw std::runtime_error("Archive entry not found: " + Name);
+		return {};
 	}
 
-	const size_t FileOffset = Files + First * 12;
-	const uint32_t ChunkNumber = ReadScalar<uint32_t>(Index, FileOffset);
-	const uint32_t Size = ReadScalar<uint32_t>(Index, FileOffset + 4);
-	const uint32_t Start = ReadScalar<uint32_t>(Index, FileOffset + 8);
-	if (ChunkNumber >= ChunkCount)
-	{
-		throw std::runtime_error("Archive file has no chunk: " + Name);
-	}
-
-	const size_t Chunk = Chunks + ChunkNumber * 24;
-	const uint64_t DiskOffset = ReadScalar<uint64_t>(Index, Chunk);
-	const uint32_t Packed = ReadScalar<uint32_t>(Index, Chunk + 8);
-	const uint32_t Unpacked = ReadScalar<uint32_t>(Index, Chunk + 12);
-	const uint8_t Volume = ReadScalar<uint8_t>(Index, Chunk + 22);
-	if (Packed > 256u * 1024u * 1024u || Unpacked > 256u * 1024u * 1024u || Start > Unpacked || Size > Unpacked - Start ||
-		DiskOffset > INT64_MAX)
-	{
-		throw std::runtime_error("Archive chunk dimensions are invalid: " + Name);
-	}
-
-	std::ifstream Input(Directory / ("data." + std::to_string(Volume)), std::ios::binary);
-	FBytes Bytes(Packed);
-	if (!Input.seekg(static_cast<int64_t>(DiskOffset)) || !Input.read(reinterpret_cast<char*>(Bytes.data()), Packed))
-	{
-		throw std::runtime_error("Cannot read archive volume: " + Name);
-	}
-
-	if (Packed != Unpacked)
-	{
-		FBytes Decoded(Unpacked);
-		const int DecodedSize = LZ4_decompress_safe(reinterpret_cast<const char*>(Bytes.data()),
-			reinterpret_cast<char*>(Decoded.data()), static_cast<int>(Packed), static_cast<int>(Unpacked));
-		if (DecodedSize != static_cast<int>(Unpacked))
-		{
-			throw std::runtime_error("Cannot decompress archive entry: " + Name);
-		}
-
-		Bytes.swap(Decoded);
-	}
-
-	return FBytes(Bytes.begin() + Start, Bytes.begin() + Start + Size);
+	return Files + First * 12;
 }
 
 template<typename T>
@@ -155,4 +237,41 @@ static std::string NormalizeArchivePath(std::string_view GamePath)
 	}
 
 	return Name;
+}
+
+static FBytes ReadVolumeRange(HANDLE Volume, uint64_t Offset, uint32_t Size, std::string_view Name)
+{
+	LARGE_INTEGER Position{};
+	Position.QuadPart = static_cast<int64_t>(Offset);
+	if (!SetFilePointerEx(Volume, Position, nullptr, FILE_BEGIN))
+	{
+		throw std::runtime_error("Cannot seek archive volume: " + std::string(Name));
+	}
+
+	FBytes Bytes(Size);
+	size_t Completed = 0;
+	while (Completed < Bytes.size())
+	{
+		DWORD Read = 0;
+		const DWORD Requested = static_cast<DWORD>(std::min<size_t>(Bytes.size() - Completed, 16 * 1024 * 1024));
+		if (!ReadFile(Volume, Bytes.data() + Completed, Requested, &Read, nullptr) || !Read)
+		{
+			throw std::runtime_error("Cannot read archive volume: " + std::string(Name));
+		}
+		Completed += Read;
+	}
+
+	return Bytes;
+}
+
+static std::optional<FArchiveVolumeVersion> ReadVolumeVersion(HANDLE Volume, uint64_t Length)
+{
+	BY_HANDLE_FILE_INFORMATION Info{};
+	if (!GetFileInformationByHandle(Volume, &Info) || (Info.nFileIndexHigh == 0 && Info.nFileIndexLow == 0))
+	{
+		return {};
+	}
+
+	return FArchiveVolumeVersion{Info.dwVolumeSerialNumber, Info.nFileIndexHigh, Info.nFileIndexLow,
+		Info.ftLastWriteTime.dwHighDateTime, Info.ftLastWriteTime.dwLowDateTime, Length};
 }

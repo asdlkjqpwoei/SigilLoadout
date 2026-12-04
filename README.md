@@ -1,28 +1,53 @@
 # Sigil loadout
 
-Sigil loadout for Granblue Fantasy Relink.
+Made by OpenAI.
+
+Inspired and Feeded by [GBFR Sigil Loadout](https://github.com/baagod/GBFR-Sigil-Loadout) and [GBFR Extra Sigil Slots](https://github.com/cajoxorize366-oss/GBFR-Extra-Sigil-Slots)
+
+## Feature
+
+1. Allow you equip more sigil without affecting the savegame. Not relay on inventory.
+2. Edit data tables more conveniently.
+3. Allow you activate more mastery skills and bonus without affecting the savegame.
 
 ## Build requirement
 
-1. CMake 4.2+
+1. Visual Studio 2026 with C++ Desktop workload
+2. CMake 4.2+
+3. .NET 8 SDK
 
-2. .NET 8 SDK
+## Build
 
-3. Node.js
-
-4. pnpm
-
-5. GO 1.27.0+
-
-## Build Step
+In root directory:
 
 ```powershell
 cmake --preset vs2026
+```
+
+Then open the solution via Visual Studio and Build.
+
+Or use command line:
+
+Debug Build
+
+```powershell
 cmake --build --preset debug
+```
 
+Run debug test
+
+```powershell
 ctest --preset debug
-cmake --build --preset release
+```
 
+Release Build
+
+```powershell
+cmake --build --preset release
+```
+
+Run release test
+
+```powershell
 ctest --preset release
-cmake --install out/build/vs2026 --config Release
 ```

@@ -3,8 +3,8 @@
 #include "Mastery.h"
 #include "Tables.h"
 
-#include <Windows.h>
 #include <array>
+#include <chrono>
 #include <optional>
 #include <thread>
 
@@ -28,10 +28,10 @@ struct FTableState
 {
 	FBytes Baseline;
 	FBytes Desired;
-	FValue LastImport;
 	FValue LastEdits;
 	std::vector<FTableEdit> PendingValues;
 	std::vector<FTableEdit> PriorValues;
+	std::optional<FTableEditKeys> EditorKeys;
 	bool Registered = false;
 	bool Pending = false;
 };
@@ -46,28 +46,31 @@ public:
 
 protected:
 	void ApplyHotTables();
-	void ApplyLoadout();
-	void ApplyMasteries();
+	bool ApplyLoadout();
+	bool ApplyMasteries();
 	void PrepareMasteries();
-	void RefreshAll();
+	void RefreshAll(bool Startup = false);
 	void RefreshMasteryActivity();
-	void RefreshSettings();
-	void ReloadTable(ETable Table, const FValue& Workspace);
+	void RegisterActionMessages(EStateFile File);
+	void ReloadTable(const FTableSchema& Schema, const FValue& LegacyImports);
 	void Run(std::stop_token Stop);
-
-	void PollHotkey();
 	static void WorkerMain(std::stop_token Stop, FGameSession* Session);
 
 private:
+	static constexpr size_t StateFileCount = static_cast<size_t>(EStateFile::Count);
+
 	FPath ModDirectory;
 	FState State;
 	FGameFileAccess Files;
-	std::array<FTableState, 5> Tables;
-	std::array<std::pair<FPath, std::filesystem::file_time_type>, 7> Observed{};
+	std::array<FTableState, static_cast<size_t>(ETable::Count)> Tables;
+	std::array<std::pair<FPath, std::filesystem::file_time_type>, StateFileCount> Observed{};
+	std::array<bool, StateFileCount> PendingFiles{};
+	std::chrono::steady_clock::time_point ApplyEditsAfter{};
+	std::chrono::steady_clock::time_point EditBatchStarted{};
 	std::optional<FMasteryCatalog> MasteryCatalog;
+	FLoadout AppliedLoadout;
+	FValue AppliedMasteries = FValue::object();
 	FValue PublishedMasteries;
-	int VirtualKey = VK_F1;
-	bool KeyDown = false;
 	bool IndexDirty = false;
 	std::jthread Worker;
 };

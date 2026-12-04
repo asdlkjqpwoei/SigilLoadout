@@ -14,6 +14,7 @@
 #include <winrt/Microsoft.UI.Xaml.h>
 #include <winrt/Microsoft.Web.WebView2.Core.h>
 
+#include <algorithm>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -25,14 +26,41 @@ static constexpr wchar_t AssetHost[] = L"sigilloadout.local";
 static constexpr wchar_t HomePage[] = L"https://sigilloadout.local/index.html";
 static constexpr UINT ResponseMessage = WM_APP + 47;
 static constexpr UINT_PTR ToolSubclass = 1;
+static constexpr UINT_PTR StartupTimer = 2;
+static constexpr UINT StartupTimeout = 30000;
 static constexpr int ToolOuterWidth = 916;
 static constexpr int ToolOuterHeight = 839;
 
-static FPath PickPath(HWND Window, bool Table);
+static FPath PickPath(HWND Window, bool Table, std::string_view Language);
 static void ShowError(HWND Window, std::wstring_view Message);
 static void StartApplication(const winrt::Microsoft::UI::Xaml::ApplicationInitializationCallbackParams& Parameters);
 static BOOL CALLBACK FindToolWindow(HWND Window, LPARAM Result);
 static void BringForward(HWND Window);
+static int FrameWidth(HWND Window, const RECT& Bounds);
+static std::optional<RECT> WorkArea(HWND Window);
+
+static int FrameWidth(HWND Window, const RECT& Bounds)
+{
+	RECT Client{};
+	if (!GetClientRect(Window, &Client))
+	{
+		return 0;
+	}
+
+	return std::max(0, static_cast<int>((Bounds.right - Bounds.left) - (Client.right - Client.left)));
+}
+
+static std::optional<RECT> WorkArea(HWND Window)
+{
+	MONITORINFO Info{};
+	Info.cbSize = sizeof(Info);
+	if (!GetMonitorInfoW(MonitorFromWindow(Window, MONITOR_DEFAULTTONEAREST), &Info))
+	{
+		return {};
+	}
+
+	return Info.rcWork;
+}
 
 class FDesktop final
 {
@@ -50,17 +78,28 @@ public:
 		const winrt::Microsoft::Web::WebView2::Core::CoreWebView2WebMessageReceivedEventArgs& Arguments);
 	void OnNavigate(const winrt::Microsoft::Web::WebView2::Core::CoreWebView2& Sender,
 		const winrt::Microsoft::Web::WebView2::Core::CoreWebView2NavigationStartingEventArgs& Arguments);
+	void OnNavigationCompleted(const winrt::Microsoft::Web::WebView2::Core::CoreWebView2& Sender,
+		const winrt::Microsoft::Web::WebView2::Core::CoreWebView2NavigationCompletedEventArgs& Arguments);
 	void OnNewWindow(const winrt::Microsoft::Web::WebView2::Core::CoreWebView2& Sender,
 		const winrt::Microsoft::Web::WebView2::Core::CoreWebView2NewWindowRequestedEventArgs& Arguments);
-	static LRESULT CALLBACK WindowProcedure(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR Id, DWORD_PTR Context);
-
 	void OnStartupFinished(const winrt::Windows::Foundation::IAsyncAction& Sender,
 		winrt::Windows::Foundation::AsyncStatus Status);
+	static LRESULT CALLBACK WindowProcedure(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR Id, DWORD_PTR Context);
+
 	void Start();
 
 protected:
+	void FailStartup(std::wstring_view Message);
+	void Present();
+
+	void FitToolbar(const FValue& Arguments);
+	int MinimumWidth(int Dpi, int Frame) const;
+	void ResizeForToolbar();
+	void UpdateSizeLimits(MINMAXINFO& Limits) const;
+
 	void DrainResponses();
 	void RunCommands(std::stop_token Stop);
+	void StopWorker();
 	static void WorkerMain(std::stop_token Stop, FDesktop* Desktop);
 
 private:
@@ -71,10 +110,17 @@ private:
 	winrt::Microsoft::Web::WebView2::Core::CoreWebView2 Browser{nullptr};
 	winrt::Windows::Foundation::IAsyncAction Startup{nullptr};
 	HWND Handle = nullptr;
+	bool bStarting = true;
+	bool bSizingWindow = false;
+	int ToolbarViewport = 0;
+	int ToolbarWidth = 0;
+	int PreferredWidth = ToolOuterWidth;
+	int LastOuterWidth = 0;
+	int LastDpi = 0;
 	std::mutex Lock;
 	std::condition_variable Ready;
 	std::deque<FValue> Requests;
-	std::deque<FValue> Responses;
+	std::deque<winrt::hstring> Responses;
 	std::jthread Worker;
 };
 
@@ -87,23 +133,20 @@ private:
 };
 
 FDesktop::FDesktop(FPath ModDirectory)
-	: ModDirectory(std::move(ModDirectory)), Commands(this->ModDirectory, FState())
+	: ModDirectory(std::move(ModDirectory)), Commands(this->ModDirectory, FState(this->ModDirectory))
 {
 }
 
 FDesktop::~FDesktop()
 {
-	if (Worker.joinable())
-	{
-		Worker.request_stop();
-		Ready.notify_all();
-		Worker.join();
-	}
+	StopWorker();
 }
 
 void FDesktop::OnClosed(const winrt::Windows::Foundation::IInspectable&,
 	const winrt::Microsoft::UI::Xaml::WindowEventArgs&)
 {
+	bStarting = false;
+	KillTimer(Handle, StartupTimer);
 	RemovePropW(Handle, ToolWindowProperty);
 	if (View)
 	{
@@ -111,13 +154,7 @@ void FDesktop::OnClosed(const winrt::Windows::Foundation::IInspectable&,
 		View = nullptr;
 	}
 
-	if (Worker.joinable())
-	{
-		Worker.request_stop();
-		Ready.notify_all();
-		Worker.join();
-	}
-
+	StopWorker();
 	Browser = nullptr;
 	winrt::Microsoft::UI::Xaml::Application::Current().Exit();
 }
@@ -133,29 +170,34 @@ void FDesktop::OnInitialized(const winrt::Microsoft::UI::Xaml::Controls::WebView
 			winrt::Microsoft::Web::WebView2::Core::CoreWebView2HostResourceAccessKind::DenyCors);
 		Browser.WebMessageReceived({this, &FDesktop::OnMessage});
 		Browser.NavigationStarting({this, &FDesktop::OnNavigate});
+		Browser.NavigationCompleted({this, &FDesktop::OnNavigationCompleted});
 		Browser.NewWindowRequested({this, &FDesktop::OnNewWindow});
 		Browser.Settings().AreDefaultContextMenusEnabled(true);
 		Browser.Settings().IsZoomControlEnabled(false);
-		const int Dpi = static_cast<int>(GetDpiForWindow(Handle));
-		Window.AppWindow().Resize({MulDiv(ToolOuterWidth, Dpi, 96), MulDiv(ToolOuterHeight, Dpi, 96)});
-		View.InvalidateMeasure();
-		View.UpdateLayout();
 		Browser.Navigate(HomePage);
 	}
 	catch (const winrt::hresult_error& Error)
 	{
-		ShowError(Handle, Error.message());
-		Window.Close();
+		FailStartup(Error.message());
 	}
 }
 
 void FDesktop::OnLoaded(const winrt::Windows::Foundation::IInspectable&,
 	const winrt::Microsoft::UI::Xaml::RoutedEventArgs&)
 {
-	if (!Startup)
+	if (Startup || !bStarting)
+	{
+		return;
+	}
+
+	try
 	{
 		Startup = View.EnsureCoreWebView2Async();
 		Startup.Completed({this, &FDesktop::OnStartupFinished});
+	}
+	catch (const winrt::hresult_error& Error)
+	{
+		FailStartup(Error.message());
 	}
 }
 
@@ -179,6 +221,20 @@ void FDesktop::OnMessage(const winrt::Microsoft::Web::WebView2::Core::CoreWebVie
 		FValue Request = FValue::parse(Wire);
 		Id = Request.at("id");
 		const std::string& Method = Request.at("method").get_ref<const std::string&>();
+		if (Method == "startup.Present")
+		{
+			Present();
+			Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
+			return;
+		}
+
+		if (Method == "shellservice.FitToolbar")
+		{
+			FitToolbar(Request.at("args"));
+			Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
+			return;
+		}
+
 		if (Method == "shellservice.MinimiseApp" || Method == "shellservice.SetTrayExitLabel")
 		{
 			Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
@@ -192,7 +248,10 @@ void FDesktop::OnMessage(const winrt::Microsoft::Web::WebView2::Core::CoreWebVie
 
 		if (Method == "gameservice.PickGameExe" || Method == "extras.ImportTable")
 		{
-			const FPath Path = PickPath(Handle, Method == "extras.ImportTable");
+			const FValue& CommandArguments = Request.at("args");
+			const std::string_view Language = CommandArguments.empty() ? std::string_view("en")
+				: std::string_view(CommandArguments.at(0).get_ref<const std::string&>());
+			const FPath Path = PickPath(Handle, Method == "extras.ImportTable", Language);
 			if (Path.empty())
 			{
 				Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
@@ -228,10 +287,29 @@ void FDesktop::OnNavigate(const winrt::Microsoft::Web::WebView2::Core::CoreWebVi
 	}
 }
 
+void FDesktop::OnNavigationCompleted(const winrt::Microsoft::Web::WebView2::Core::CoreWebView2&,
+	const winrt::Microsoft::Web::WebView2::Core::CoreWebView2NavigationCompletedEventArgs& Arguments)
+{
+	if (!Arguments.IsSuccess())
+	{
+		FailStartup(L"Cannot load the Sigil Loadout interface. WebView2 status " +
+			std::to_wstring(static_cast<int>(Arguments.WebErrorStatus())));
+	}
+}
+
 void FDesktop::OnNewWindow(const winrt::Microsoft::Web::WebView2::Core::CoreWebView2&,
 	const winrt::Microsoft::Web::WebView2::Core::CoreWebView2NewWindowRequestedEventArgs& Arguments)
 {
 	Arguments.Handled(true);
+}
+
+void FDesktop::OnStartupFinished(const winrt::Windows::Foundation::IAsyncAction& Sender,
+	winrt::Windows::Foundation::AsyncStatus Status)
+{
+	if (Status == winrt::Windows::Foundation::AsyncStatus::Error)
+	{
+		FailStartup(L"WebView2 startup failed. HRESULT " + std::to_wstring(static_cast<int32_t>(Sender.ErrorCode())));
+	}
 }
 
 LRESULT CALLBACK FDesktop::WindowProcedure(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR Id, DWORD_PTR Context)
@@ -243,11 +321,28 @@ LRESULT CALLBACK FDesktop::WindowProcedure(HWND Window, UINT Message, WPARAM WPa
 		return 0;
 	}
 
+	if (Message == WM_TIMER && WParam == StartupTimer)
+	{
+		Desktop.FailStartup(L"The Sigil Loadout interface did not finish starting.");
+		return 0;
+	}
+
 	if (Message == WM_GETMINMAXINFO)
 	{
-		MINMAXINFO* Limits = reinterpret_cast<MINMAXINFO*>(LParam);
-		const int Dpi = static_cast<int>(GetDpiForWindow(Window));
-		Limits->ptMinTrackSize = {MulDiv(ToolOuterWidth, Dpi, 96), MulDiv(ToolOuterHeight, Dpi, 96)};
+		const LRESULT Result = DefSubclassProc(Window, Message, WParam, LParam);
+		Desktop.UpdateSizeLimits(*reinterpret_cast<MINMAXINFO*>(LParam));
+		return Result;
+	}
+
+	if (Message == WM_ENTERSIZEMOVE)
+	{
+		Desktop.bSizingWindow = true;
+	}
+
+	if (Message == WM_EXITSIZEMOVE)
+	{
+		Desktop.bSizingWindow = false;
+		Desktop.ResizeForToolbar();
 	}
 
 	if (Message == WM_NCDESTROY)
@@ -256,16 +351,6 @@ LRESULT CALLBACK FDesktop::WindowProcedure(HWND Window, UINT Message, WPARAM WPa
 	}
 
 	return DefSubclassProc(Window, Message, WParam, LParam);
-}
-
-void FDesktop::OnStartupFinished(const winrt::Windows::Foundation::IAsyncAction& Sender,
-	winrt::Windows::Foundation::AsyncStatus Status)
-{
-	if (Status == winrt::Windows::Foundation::AsyncStatus::Error && View)
-	{
-		ShowError(Handle, L"WebView2 startup failed. HRESULT " + std::to_wstring(static_cast<int32_t>(Sender.ErrorCode())));
-		Window.Close();
-	}
 }
 
 void FDesktop::Start()
@@ -277,6 +362,12 @@ void FDesktop::Start()
 	SetWindowSubclass(Handle, &FDesktop::WindowProcedure, ToolSubclass, reinterpret_cast<DWORD_PTR>(this));
 	const BOOL Dark = TRUE;
 	DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, &Dark, sizeof(Dark));
+	// Cloaking lets XAML and WebView2 lay out the window before it can be seen.
+	const BOOL Cloak = TRUE;
+	winrt::check_hresult(DwmSetWindowAttribute(Handle, DWMWA_CLOAK, &Cloak, sizeof(Cloak)));
+	const int Dpi = static_cast<int>(GetDpiForWindow(Handle));
+	Window.AppWindow().Resize({MulDiv(ToolOuterWidth, Dpi, 96), MulDiv(ToolOuterHeight, Dpi, 96)});
+
 	const HICON Icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
 	if (Icon)
 	{
@@ -286,26 +377,126 @@ void FDesktop::Start()
 
 	Worker = std::jthread(&FDesktop::WorkerMain, this);
 	View = winrt::Microsoft::UI::Xaml::Controls::WebView2();
+	View.DefaultBackgroundColor({0xFF, 0x0A, 0x0A, 0x0A});
 	View.CoreWebView2Initialized({this, &FDesktop::OnInitialized});
 	View.Loaded({this, &FDesktop::OnLoaded});
 	Window.Content(View);
 	Window.Closed({this, &FDesktop::OnClosed});
+	winrt::check_bool(SetTimer(Handle, StartupTimer, StartupTimeout, nullptr) != 0);
+	Window.AppWindow().Show(false);
+}
+
+void FDesktop::FailStartup(std::wstring_view Message)
+{
+	if (!bStarting)
+	{
+		return;
+	}
+
+	bStarting = false;
+	KillTimer(Handle, StartupTimer);
+	ShowError(nullptr, Message);
+	Window.Close();
+}
+
+void FDesktop::Present()
+{
+	if (!bStarting)
+	{
+		return;
+	}
+
+	const BOOL Cloak = FALSE;
+	winrt::check_hresult(DwmSetWindowAttribute(Handle, DWMWA_CLOAK, &Cloak, sizeof(Cloak)));
+	bStarting = false;
+	KillTimer(Handle, StartupTimer);
 	Window.Activate();
+}
+
+void FDesktop::FitToolbar(const FValue& Arguments)
+{
+	const int Width = Arguments.at(0).get<int>();
+	const int Viewport = Arguments.at(1).get<int>();
+	if (Width <= 0 || Width > 32768 || Viewport <= 0 || Viewport > 32768)
+	{
+		throw std::runtime_error("Invalid toolbar width.");
+	}
+
+	ToolbarViewport = Viewport;
+	ToolbarWidth = Width;
+	ResizeForToolbar();
+}
+
+int FDesktop::MinimumWidth(int Dpi, int Frame) const
+{
+	return std::max(MulDiv(ToolOuterWidth, Dpi, 96), (ToolbarWidth * Dpi + 95) / 96 + Frame);
+}
+
+void FDesktop::ResizeForToolbar()
+{
+	if (ToolbarWidth == 0 || bSizingWindow || IsIconic(Handle) || IsZoomed(Handle))
+	{
+		return;
+	}
+
+	RECT Bounds{};
+	const std::optional<RECT> Work = WorkArea(Handle);
+	if (!Work || !GetWindowRect(Handle, &Bounds))
+	{
+		return;
+	}
+
+	const int Dpi = static_cast<int>(GetDpiForWindow(Handle));
+	const int Current = Bounds.right - Bounds.left;
+	if (LastOuterWidth == 0 || (Dpi == LastDpi && Current != LastOuterWidth))
+	{
+		PreferredWidth = MulDiv(Current, 96, Dpi);
+	}
+
+	const int Available = Work->right - Work->left;
+	const int Frame = std::max(FrameWidth(Handle, Bounds), Current - MulDiv(ToolbarViewport, Dpi, 96));
+	const int Desired = std::min(Available, std::max(MulDiv(PreferredWidth, Dpi, 96), MinimumWidth(Dpi, Frame)));
+	LastDpi = Dpi;
+	LastOuterWidth = Current;
+	if (Current != Desired)
+	{
+		const LONG Left = std::clamp(Bounds.left, Work->left, Work->right - Desired);
+		if (SetWindowPos(Handle, nullptr, Left, Bounds.top, Desired, Bounds.bottom - Bounds.top, SWP_NOACTIVATE | SWP_NOZORDER))
+		{
+			LastOuterWidth = Desired;
+		}
+	}
+}
+
+void FDesktop::UpdateSizeLimits(MINMAXINFO& Limits) const
+{
+	const int Dpi = static_cast<int>(GetDpiForWindow(Handle));
+	RECT Bounds{};
+	GetWindowRect(Handle, &Bounds);
+	int Width = MinimumWidth(Dpi, FrameWidth(Handle, Bounds));
+	int Height = MulDiv(ToolOuterHeight, Dpi, 96);
+	if (const std::optional<RECT> Work = WorkArea(Handle))
+	{
+		Width = std::min(Width, static_cast<int>(Work->right - Work->left));
+		Height = std::min(Height, static_cast<int>(Work->bottom - Work->top));
+	}
+
+	Limits.ptMinTrackSize = {Width, Height};
 }
 
 void FDesktop::DrainResponses()
 {
-	std::deque<FValue> Local;
+	std::deque<winrt::hstring> Local;
 	{
 		std::lock_guard Guard(Lock);
 		Local.swap(Responses);
 	}
 
-	for (const FValue& Response : Local)
+	for (const winrt::hstring& Response : Local)
 	{
 		if (Browser)
 		{
-			Browser.PostWebMessageAsJson(winrt::to_hstring(Response.dump()));
+			Browser.PostWebMessageAsJson(Response);
 		}
 	}
 }
@@ -332,6 +523,7 @@ void FDesktop::RunCommands(std::stop_token Stop)
 		}
 
 		FValue Response = {{"id", Request.at("id")}};
+		winrt::hstring SaveError;
 		try
 		{
 			const std::string& Method = Request.at("method").get_ref<const std::string&>();
@@ -354,18 +546,45 @@ void FDesktop::RunCommands(std::stop_token Stop)
 			Response["error"] = Error.what();
 			if (Request.at("method").get_ref<const std::string&>().find(".Save") != std::string::npos)
 			{
-				std::lock_guard Guard(Lock);
-				Responses.push_back({{"event", "GBFR.SigilLoadout.SaveFailed"}, {"data", Error.what()}});
+				const FValue Event = {{"event", "GBFR.SigilLoadout.SaveFailed"}, {"data", Error.what()}};
+				SaveError = winrt::to_hstring(Event.dump());
 			}
 		}
 
+		winrt::hstring Payload = winrt::to_hstring(Response.dump());
+		bool bNotify = false;
 		{
 			std::lock_guard Guard(Lock);
-			Responses.push_back(std::move(Response));
+			bNotify = Responses.empty();
+			if (!SaveError.empty())
+			{
+				Responses.push_back(std::move(SaveError));
+			}
+
+			Responses.push_back(std::move(Payload));
 		}
 
-		PostMessageW(Handle, ResponseMessage, 0, 0);
+		if (bNotify)
+		{
+			PostMessageW(Handle, ResponseMessage, 0, 0);
+		}
 	}
+}
+
+void FDesktop::StopWorker()
+{
+	if (!Worker.joinable())
+	{
+		return;
+	}
+
+	{
+		std::lock_guard Guard(Lock);
+		Worker.request_stop();
+	}
+
+	Ready.notify_one();
+	Worker.join();
 }
 
 void FDesktop::WorkerMain(std::stop_token Stop, FDesktop* Desktop)
@@ -404,9 +623,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 
 	try
 	{
-		const FPath Cache = FState::DefaultDirectory() / "WebView";
+		const FPath Cache = FFiles::CacheDirectory(FFiles::Executable().parent_path()) / "WebView";
 		std::filesystem::create_directories(Cache);
-		SetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", Cache.c_str());
+		if (!SetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", Cache.c_str()))
+		{
+			throw std::runtime_error("Cannot set the WebView2 cache directory.");
+		}
+
 		winrt::init_apartment(winrt::apartment_type::single_threaded);
 		const HRESULT Result = MddBootstrapInitialize2(0x00010008, L"", PACKAGE_VERSION{}, MddBootstrapInitializeOptions_None);
 		if (FAILED(Result))
@@ -432,8 +655,47 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 	return 0;
 }
 
-static FPath PickPath(HWND Window, bool Table)
+static FPath PickPath(HWND Window, bool Table, std::string_view Language)
 {
+	struct FCaptions
+	{
+		const wchar_t* TableFilter;
+		const wchar_t* TableTitle;
+		const wchar_t* GameTitle;
+	};
+
+	static constexpr FCaptions English{
+		L"Game tables (*.tbl, *.msg)", L"Select a game data table", L"Select the game executable",
+	};
+	static constexpr FCaptions Japanese{
+		L"\u30b2\u30fc\u30e0\u30c7\u30fc\u30bf\u30c6\u30fc\u30d6\u30eb (*.tbl, *.msg)",
+		L"\u30c7\u30fc\u30bf\u30c6\u30fc\u30d6\u30eb\u3092\u9078\u629e",
+		L"\u30b2\u30fc\u30e0\u306e\u5b9f\u884c\u30d5\u30a1\u30a4\u30eb\u3092\u9078\u629e",
+	};
+	static constexpr FCaptions Korean{
+		L"\uac8c\uc784 \ub370\uc774\ud130 \ud14c\uc774\ube14 (*.tbl, *.msg)",
+		L"\ub370\uc774\ud130 \ud14c\uc774\ube14 \uc120\ud0dd",
+		L"\uac8c\uc784 \uc2e4\ud589 \ud30c\uc77c \uc120\ud0dd",
+	};
+	static constexpr FCaptions Chinese{
+		L"\u6e38\u620f\u6570\u636e\u8868 (*.tbl, *.msg)",
+		L"\u9009\u62e9\u6570\u636e\u8868",
+		L"\u9009\u62e9\u6e38\u620f\u53ef\u6267\u884c\u6587\u4ef6",
+	};
+	const FCaptions* Captions = &English;
+	if (Language == "ja")
+	{
+		Captions = &Japanese;
+	}
+	else if (Language == "ko")
+	{
+		Captions = &Korean;
+	}
+	else if (Language == "zh")
+	{
+		Captions = &Chinese;
+	}
+
 	winrt::com_ptr<IFileOpenDialog> Dialog;
 	winrt::check_hresult(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(Dialog.put())));
 	DWORD Flags = 0;
@@ -441,9 +703,8 @@ static FPath PickPath(HWND Window, bool Table)
 	Flags |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST;
 	if (Table)
 	{
-		const COMDLG_FILTERSPEC Filter{L"Game tables (*.tbl, *.msg)", L"*.tbl;*.msg"};
+		const COMDLG_FILTERSPEC Filter{Captions->TableFilter, L"*.tbl;*.msg"};
 		winrt::check_hresult(Dialog->SetFileTypes(1, &Filter));
-		winrt::check_hresult(Dialog->SetTitle(L"Select a game data table"));
 	}
 	else
 	{
@@ -451,6 +712,7 @@ static FPath PickPath(HWND Window, bool Table)
 		winrt::check_hresult(Dialog->SetFileTypes(1, &Filter));
 	}
 
+	winrt::check_hresult(Dialog->SetTitle(Table ? Captions->TableTitle : Captions->GameTitle));
 	winrt::check_hresult(Dialog->SetOptions(Flags));
 	const HRESULT Selected = Dialog->Show(Window);
 	if (Selected == HRESULT_FROM_WIN32(ERROR_CANCELLED))
@@ -490,6 +752,12 @@ static BOOL CALLBACK FindToolWindow(HWND Window, LPARAM Result)
 
 static void BringForward(HWND Window)
 {
+	DWORD Cloaked = 0;
+	if (SUCCEEDED(DwmGetWindowAttribute(Window, DWMWA_CLOAKED, &Cloaked, sizeof(Cloaked))) && (Cloaked & DWM_CLOAKED_APP))
+	{
+		return;
+	}
+
 	if (IsIconic(Window))
 	{
 		ShowWindow(Window, SW_RESTORE);

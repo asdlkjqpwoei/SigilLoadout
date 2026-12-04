@@ -1,0 +1,58 @@
+diff --git a/layout_resolver.cpp b/layout_resolver.cpp
+index 242df73..1fc823c 100644
+--- a/layout_resolver.cpp
++++ b/layout_resolver.cpp
+@@ -1,3 +1,3 @@
+-#include "../native_internal.h"
++#include "native_internal.h"
+ 
+ #include <format>
+@@ -30,8 +30,8 @@ inline constexpr std::array<uint8_t, 12> kSkillApplyGetterReturnPreflight = {
+ inline constexpr std::array<uint8_t, 13> kSkillCategoryLoopPreflight = {
+     0x49, 0xFF, 0xC5, 0x49, 0x83, 0xFD, 0x0D, 0x0F, 0x84, 0xE4, 0x00, 0x00, 0x00};
+-inline constexpr std::array<uint8_t, 11> kSkillFetchPreflight = {
+-    0x84, 0xDB, 0x74, 0x3E, 0x49, 0x8B, 0x87, 0x80, 0x5E, 0x00, 0x00};
+-inline constexpr std::array<uint8_t, 14> kSkillFetchCallPathPreflight = {
+-    0x4C, 0x89, 0xF9, 0x44, 0x89, 0xEA, 0x4D, 0x89, 0xE0, 0xE8, 0x12, 0x65, 0x00, 0x00};
++inline constexpr std::array<uint8_t, 7> kSkillFetchPreflight = {
++    0x84, 0xDB, 0x74, 0x3E, 0x49, 0x8B, 0x87};
++inline constexpr std::array<uint8_t, 10> kSkillFetchCallPathPreflight = {
++    0x4C, 0x89, 0xF9, 0x44, 0x89, 0xEA, 0x4D, 0x89, 0xE0, 0xE8};
+ inline constexpr std::array<uint8_t, 12> kSkillCategoryGetterReturnPreflight = {
+     0x84, 0xC0, 0x74, 0x8E, 0xF6, 0x45, 0xD8, 0x10, 0x75, 0x88, 0x8B, 0x55};
+@@ -98,7 +98,7 @@ constexpr uint8_t kNotifierBytes[] = {
+     0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9,
+     0xE8, 0, 0, 0, 0,
+-    0x80, 0xB8, 0xBC, 0x5E, 0x00, 0x00, 0x00,
++    0x80, 0xB8, 0, 0x5E, 0x00, 0x00, 0x00,
+     0xB9, 0xB0, 0xE0, 0x7A, 0x88, 0x74, 0x06,
+-    0x8B, 0x88, 0xA8, 0x5E, 0x00, 0x00,
++    0x8B, 0x88, 0, 0x5E, 0x00, 0x00,
+     0x39, 0xD9};
+ constexpr auto kNotifierPattern = MakePattern(
+@@ -108,5 +108,5 @@ constexpr auto kNotifierPattern = MakePattern(
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     "????"
+-    "xxxxxxxxxxxxxxxxxxxxxx");
++    "xx?xxxxxxxxxxxxx?xxxxx");
+ 
+ constexpr uint8_t kSystemDataBytes[] = {
+@@ -406,4 +406,18 @@ bool ValidateResolvedGameLayout(
+     }
+ 
++	uint32_t inventory_offset = 0;
++	uint32_t notifier_flag = 0;
++	uintptr_t fetch_getter = 0;
++	if (!ReadValue(image, layout.skill_fetch_path_rva + kSkillFetchPreflight.size(), inventory_offset) ||
++		(inventory_offset != 0x5E80 && inventory_offset != 0x5EC0) ||
++		layout.status_character_hash_offset != inventory_offset + 0x28 ||
++		!ReadValue(image, layout.status_notifier_rva + 0x39, notifier_flag) ||
++		notifier_flag != layout.status_character_hash_offset + 0x14 ||
++		!DecodeRel32Call(image, layout.skill_fetch_call_path_rva + kSkillFetchCallPathPreflight.size() - 1, fetch_getter) ||
++		fetch_getter != layout.get_gem_data_by_index_rva)
++	{
++		return false;
++	}
++
+     if (!IsRvaInSection(
+              image,

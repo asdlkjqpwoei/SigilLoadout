@@ -1,40 +1,51 @@
 #include "State.h"
 
+#include "Tables.h"
+
 #include <Windows.h>
 #include <charconv>
 #include <format>
+#include <memory>
 
-static std::string_view FileStem(EStateFile File);
+static bool IsBinaryEditor(EStateFile File);
+static FValue ReadStateDocument(EStateFile File, const FPath& Path);
 
-FState::FState(FPath Directory, FPath Legacy)
-	: Directory(std::move(Directory)), Legacy(std::move(Legacy))
+FState::FState(FPath Directory)
+	: Directory(std::move(Directory))
 {
 }
 
-FPath FState::DefaultDirectory()
+std::string_view FState::FileStem(EStateFile File)
 {
-	const DWORD Size = GetEnvironmentVariableW(L"GBFR_SIGIL_DATA_DIR", nullptr, 0);
-	if (Size)
+	switch (File)
 	{
-		std::wstring Override(Size, L'\0');
-		const DWORD Written = GetEnvironmentVariableW(L"GBFR_SIGIL_DATA_DIR", Override.data(), Size);
-		if (Written && Written < Size)
-		{
-			Override.resize(Written);
-			const FPath Directory(Override);
-			if (Directory.is_absolute())
-			{
-				return Directory;
-			}
-		}
+	case EStateFile::Loadout:
+		return "loadout";
+	case EStateFile::SigilEdits:
+		return "sigiledits";
+	case EStateFile::LimitBonus:
+		return "limit_bonus";
+	case EStateFile::Skillboard:
+		return "skillboard";
+	case EStateFile::LegacyImports:
+		return "imported_tables";
+	case EStateFile::ExtraMasteries:
+		return "extra_masteries";
+	case EStateFile::ActionEdits:
+		return "action_edits";
+	case EStateFile::ActionSettings:
+		return "actions";
+	case EStateFile::GameSettings:
+		return "game";
+	case EStateFile::GlobalParamEdits:
+		return "globalparam_edits";
+	case EStateFile::TrackEdits:
+		return "track_edits";
+	case EStateFile::Count:
+		break;
 	}
 
-	return FFiles::LocalData() / L"GBFRSigilLoadoutWinUI";
-}
-
-FPath FState::LegacyDirectory()
-{
-	return FFiles::LocalData() / L"GBFRSigilLoadout";
+	throw std::logic_error("Unknown state file.");
 }
 
 uint32_t FState::ParseHash(std::string_view Key)
@@ -63,13 +74,18 @@ FValue FState::Default(EStateFile File)
 	case EStateFile::SigilEdits:
 	case EStateFile::LimitBonus:
 	case EStateFile::Skillboard:
+	case EStateFile::ActionEdits:
+	case EStateFile::GlobalParamEdits:
+	case EStateFile::TrackEdits:
 		return {{"edits", FValue::array()}};
-	case EStateFile::Settings:
-		return {{"hotkey", 112}};
-	case EStateFile::Imports:
-		return {{"version", 2}, {"tables", FValue::object()}, {"actions", FValue::object()}, {"edits", FValue::object()}};
+	case EStateFile::ActionSettings:
+	case EStateFile::GameSettings:
+	case EStateFile::LegacyImports:
+		return FValue::object();
 	case EStateFile::ExtraMasteries:
 		return {{"characters", FValue::object()}};
+	case EStateFile::Count:
+		break;
 	}
 
 	throw std::logic_error("Unknown state file.");
@@ -168,73 +184,91 @@ void FState::ValidateEdits(const FValue& Edits, EStateFile File)
 	}
 }
 
+void FState::MigrateImports(const FPath& Assets) const
+{
+	if (ExistingPath(EStateFile::LegacyImports).empty())
+	{
+		return;
+	}
+
+	const FPath LockPath = FFiles::CacheDirectory(Directory) / "legacy_imports.lock";
+	std::filesystem::create_directories(LockPath.parent_path());
+	const HANDLE Raw = CreateFileW(LockPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+		nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (Raw == INVALID_HANDLE_VALUE)
+	{
+		throw std::runtime_error("Cannot open the legacy import lock: " + FFiles::ToUtf8(LockPath));
+	}
+
+	const std::unique_ptr<void, decltype(&CloseHandle)> File(Raw, CloseHandle);
+	OVERLAPPED Lock{};
+	if (!LockFileEx(File.get(), LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &Lock))
+	{
+		throw std::runtime_error("Cannot lock legacy imports: " + FFiles::ToUtf8(LockPath));
+	}
+
+	const FPath Source = ExistingPath(EStateFile::LegacyImports);
+	if (Source.empty())
+	{
+		return;
+	}
+
+	const FValue Workspace = ReadStateDocument(EStateFile::LegacyImports, Source);
+	if (Workspace.empty())
+	{
+		std::filesystem::remove(Source);
+		return;
+	}
+
+	for (const FTableSchema& Schema : FTableSchema::Supported())
+	{
+		FValue Document = Read(Schema.Editor);
+		if (FTableEdit::MigrateLegacy(Schema, Document, Workspace, FTableEdit::LoadKeys(Schema, Assets)))
+		{
+			Write(Schema.Editor, Document);
+		}
+	}
+
+	std::filesystem::remove(Source);
+}
+
 FValue FState::Read(EStateFile File) const
 {
 	const FPath Source = ExistingPath(File);
-	if (Source.empty())
-	{
-		return Default(File);
-	}
-
-	FValue Value = FFiles::ReadDocument(Source);
-	if (!Value.is_object())
-	{
-		throw std::runtime_error(FFiles::ToUtf8(Source) + ": expected a mapping.");
-	}
-
-	return Value;
+	return Source.empty() ? Default(File) : ReadStateDocument(File, Source);
 }
 
-FValue FState::ReadEdits(EStateFile File, const FValue& Workspace) const
+FValue FState::ReadEdits(EStateFile File) const
 {
-	const std::string_view Key = FileStem(File);
-	const FValue::const_iterator Editors = Workspace.find("edits");
-	if (Editors != Workspace.end() && Editors->contains(Key))
+	FValue Edits = Read(File).value("edits", FValue::array());
+	if (Edits.is_null())
 	{
-		return Editors->at(Key);
+		return FValue::array();
 	}
 
-	FValue LegacyEdits = Read(File).value("edits", FValue::array());
-	return LegacyEdits.is_null() ? FValue::array() : LegacyEdits;
+	if (!Edits.is_array())
+	{
+		throw std::runtime_error("Invalid edits document: " + FFiles::ToUtf8(Path(File)));
+	}
+
+	return Edits;
 }
 
 void FState::Write(EStateFile File, const FValue& NewState) const
 {
-	if (File == EStateFile::Imports)
-	{
-		FFiles::WriteFlowDocument(Path(File), NewState);
-	}
-	else
-	{
-		FFiles::WriteDocument(Path(File), NewState);
-	}
-}
-
-void FState::WriteEdits(EStateFile File, const FValue& Edits, FValue& Workspace) const
-{
-	ValidateEdits(Edits, File);
-	Workspace["edits"][FileStem(File)] = Edits;
-	Workspace["version"] = 2;
+	FFiles::WriteDocument(Path(File), NewState);
 }
 
 FPath FState::ExistingPath(EStateFile File) const
 {
-	const FPath Current = Path(File);
+	FPath Current = Path(File);
 	if (std::filesystem::exists(Current))
 	{
 		return Current;
 	}
 
-	if (!Legacy.empty() && File <= EStateFile::Skillboard)
-	{
-		const FPath Old = Legacy / (std::string(FileStem(File)) + ".json");
-		if (std::filesystem::exists(Old))
-		{
-			return Old;
-		}
-	}
-
-	return {};
+	Current.replace_extension(".json");
+	return std::filesystem::exists(Current) ? Current : FPath();
 }
 
 FPath FState::Path(EStateFile File) const
@@ -242,25 +276,23 @@ FPath FState::Path(EStateFile File) const
 	return Directory / (std::string(FileStem(File)) + ".yaml");
 }
 
-static std::string_view FileStem(EStateFile File)
+static bool IsBinaryEditor(EStateFile File)
 {
-	switch (File)
+	return File >= EStateFile::SigilEdits && File <= EStateFile::Skillboard;
+}
+
+static FValue ReadStateDocument(EStateFile File, const FPath& Path)
+{
+	FValue Value = FFiles::ReadDocument(Path);
+	if (!Value.is_object())
 	{
-	case EStateFile::Loadout:
-		return "loadout";
-	case EStateFile::SigilEdits:
-		return "sigiledits";
-	case EStateFile::LimitBonus:
-		return "limit_bonus";
-	case EStateFile::Skillboard:
-		return "skillboard";
-	case EStateFile::Settings:
-		return "settings";
-	case EStateFile::Imports:
-		return "imported_tables";
-	case EStateFile::ExtraMasteries:
-		return "extra_masteries";
+		throw std::runtime_error(FFiles::ToUtf8(Path) + ": expected a mapping.");
 	}
 
-	throw std::logic_error("Unknown state file.");
+	if (IsBinaryEditor(File) && Value["edits"].is_null())
+	{
+		Value["edits"] = FValue::array();
+	}
+
+	return Value;
 }

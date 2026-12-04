@@ -6,7 +6,7 @@ using Reloaded.Mod.Interfaces.Internal;
 
 public class Mod : IMod
 {
-	protected const string ModId = "GBFR.SigilLoadout.WinUI";
+	protected const string ModId = "GBFR.SigilLoadout";
 	protected const string NativeName = "SigilLoadout.Game.dll";
 
 	public Mod()
@@ -76,7 +76,7 @@ public class Mod : IMod
 	{
 		try
 		{
-			string PathName = Path.Combine(ModFolder!, "GBFR.SigilLoadout.WinUI.log");
+			string PathName = Path.Combine(ModFolder!, ModId + ".log");
 			FileInfo Info = new(PathName);
 			if (Info.Exists && Info.Length > 1024 * 1024)
 			{

@@ -5,6 +5,7 @@ set(_game_sources
 	"${PROJECT_SOURCE_DIR}/src/Game/Game.cpp"
 	"${PROJECT_SOURCE_DIR}/src/Game/GameSession.cpp"
 	"${PROJECT_SOURCE_DIR}/src/Game/GameSession.h"
+	"${PROJECT_SOURCE_DIR}/src/Game/LayoutResolver.patch"
 	"${PROJECT_SOURCE_DIR}/src/Game/MasteryRuntime.cpp"
 	"${PROJECT_SOURCE_DIR}/src/Game/MasteryRuntime.h"
 	"${_loader}/Mod.cs"
@@ -15,6 +16,7 @@ source_group("Game integration" FILES ${_game_sources})
 target_sources(SigilLoadout PRIVATE ${_game_sources})
 
 set(SL_NATIVE_DLL "${_native}/$<CONFIG>/bin/SigilLoadout.Game.dll")
+set(SL_ASSET_BUILDER "${_native}/$<CONFIG>/bin/PrepareAssets.exe")
 set(SL_ADAPTER_DLL "${_managed}/$<CONFIG>/publish/${SL_MOD_ID}.dll")
 set(SL_ADAPTER_DEPS "${_managed}/$<CONFIG>/publish/${SL_MOD_ID}.deps.json")
 set(SL_MOD_CONFIG "${_loader}/ModConfig.json")
@@ -28,14 +30,16 @@ if(CMAKE_GENERATOR_TOOLSET)
 endif()
 
 add_custom_command(
-	OUTPUT "${SL_NATIVE_DLL}"
+	OUTPUT "${SL_NATIVE_DLL}" "${SL_ASSET_BUILDER}"
 	COMMAND "${CMAKE_COMMAND}" -S "${PROJECT_SOURCE_DIR}/src/Game" -B "${_native}/$<CONFIG>"
 		-G "${CMAKE_GENERATOR}" -A "${CMAKE_GENERATOR_PLATFORM}" ${_toolchain_args}
-		"-DSL_CONFIGURATION=$<CONFIG>" "-DSL_RELEASE_ASSETS=${SL_RELEASE_ASSETS}"
-		"-DSL_JSON=${SL_JSON}" "-DSL_LZ4=${SL_LZ4}" "-DSL_UPSTREAM=${SL_UPSTREAM}"
+		"-DSL_CONFIGURATION=$<CONFIG>" "-DSL_STOCK_ASSETS=${SL_STOCK_ASSETS}"
+		"-DSL_JSON=${SL_JSON}" "-DSL_LZ4=${SL_LZ4}" "-DSL_QUICKJS=${SL_QUICKJS}" "-DSL_UPSTREAM=${SL_UPSTREAM}"
 		"-DSL_XXHASH=${SL_XXHASH}" "-DSL_YAML=${SL_YAML}"
-	COMMAND "${CMAKE_COMMAND}" --build "${_native}/$<CONFIG>" --config "$<CONFIG>" --target Runtime --parallel
-	DEPENDS "${SL_RELEASE}/.extracted" ${SL_CORE_SOURCES} ${_game_sources}
+	COMMAND "${CMAKE_COMMAND}" --build "${_native}/$<CONFIG>" --config "$<CONFIG>" --target Runtime PrepareAssets --parallel
+	DEPENDS "${SL_STOCK_ASSETS}/sigils.chara.json" ${SL_CORE_SOURCES} ${_game_sources}
+		"${PROJECT_SOURCE_DIR}/src/Core/PrepareAssets.cpp"
+		"${PROJECT_SOURCE_DIR}/src/Core/FrontendBuild.cpp" "${PROJECT_SOURCE_DIR}/src/Core/FrontendBuild.h"
 		"${PROJECT_SOURCE_DIR}/cmake/Toolchain.cmake" "${PROJECT_SOURCE_DIR}/src/Game/CMakeLists.txt"
 		"${PROJECT_SOURCE_DIR}/src/Game/GenerateExclusives.cmake"
 	VERBATIM
@@ -51,3 +55,30 @@ add_custom_command(
 	DEPENDS "${_loader}/Loader.csproj" "${_loader}/Mod.cs"
 	VERBATIM
 )
+
+include("${PROJECT_SOURCE_DIR}/presentation/Presentation.cmake")
+
+set(_payload_script "${CMAKE_CURRENT_LIST_FILE}")
+set(_payload_destination "${SL_RUN_DIRECTORY}/$<CONFIG>")
+set(_payload_stamp "${_payload_destination}/.staged")
+set(_payload_files "${_payload_destination}/SigilLoadout.Game.dll"
+	"${_payload_destination}/ModConfig.json" "${_payload_destination}/ui/index.html")
+add_custom_command(
+	OUTPUT "${_payload_stamp}" ${_payload_files}
+	MAIN_DEPENDENCY "${_payload_script}"
+	COMMAND "${CMAKE_COMMAND}" -E make_directory "${_payload_destination}"
+	COMMAND "${CMAKE_COMMAND}" -E copy_directory "${SL_BUNDLE}/assets" "${_payload_destination}/assets"
+	COMMAND "${CMAKE_COMMAND}" -E copy_directory "${SL_BUNDLE}/ui" "${_payload_destination}/ui"
+	COMMAND "${CMAKE_COMMAND}" -E rm -f "${_payload_destination}/SigilActionCodec.exe"
+	COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${SL_NATIVE_DLL}" "${SL_ADAPTER_DLL}"
+		"${SL_ADAPTER_DEPS}" ${SL_WINUI_RUNTIME} "${SL_MOD_CONFIG}" "${_payload_destination}"
+	COMMAND "${CMAKE_COMMAND}" -E touch_nocreate ${_payload_files}
+	COMMAND "${CMAKE_COMMAND}" -E touch "${_payload_stamp}"
+	DEPENDS "${SL_NATIVE_DLL}" "${SL_ADAPTER_DLL}" "${SL_ADAPTER_DEPS}" ${SL_WINUI_RUNTIME}
+		"${SL_MOD_CONFIG}" "${SL_BUNDLE}/ui/index.html" "${SL_BUNDLE}/assets/sigils.yaml"
+		"${SL_BUNDLE}/assets/data.zip" "${SL_BUNDLE}/assets/legacy-actions.zip"
+	COMMENT "Staging SigilLoadout runtime files"
+	VERBATIM
+)
+source_group("Game integration" FILES "${_payload_script}")
+target_sources(SigilLoadout PRIVATE "${_payload_script}")

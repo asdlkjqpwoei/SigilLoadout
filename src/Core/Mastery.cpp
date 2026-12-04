@@ -18,11 +18,14 @@ static constexpr std::array<uint8_t, 32> PhaseEntry{
 };
 static constexpr std::array<size_t, 3> PhaseActivateCalls{0x75, 0xE4, 0x157};
 static constexpr std::array<size_t, 3> PhaseDeactivateCalls{0x2B, 0x9B, 0x10B};
-static constexpr std::array<uint8_t, 47> ActivateEntry{
+static constexpr std::array<uint8_t, 43> ActivateEntry{
 	0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58,
 	0x48, 0x8D, 0x6C, 0x24, 0x50, 0x48, 0xC7, 0x45, 0x00, 0xFE, 0xFF, 0xFF, 0xFF,
 	0x44, 0x89, 0xCB, 0x45, 0x89, 0xC4, 0x89, 0xD6, 0x49, 0x89, 0xCE,
-	0x44, 0x8B, 0xB9, 0xF4, 0x59, 0x00, 0x00
+	0x44, 0x8B, 0xB9
+};
+static constexpr std::array<uint8_t, 12> AlternateCharacterCheck{
+	0x41, 0x81, 0xFF, 0xB0, 0xE0, 0x7A, 0x88, 0x75, 0x07, 0x45, 0x8B, 0xBE
 };
 
 static constexpr std::array<uint8_t, 7> ActorPhaseHead{
@@ -33,12 +36,12 @@ static constexpr std::array<uint8_t, 21> DeactivateEntry{
 	0x48, 0x8D, 0x6C, 0x24, 0x50, 0x48, 0xC7
 };
 static constexpr std::array<uint8_t, 16> ActorPhaseTail{
-	0x48, 0x8B, 0x7D, 0x10, 0x8B, 0xB7, 0x14, 0x5B, 0x00, 0x00, 0x81, 0xFE, 0xB0, 0xE0, 0x7A, 0x88
+	0x48, 0x8B, 0x7D, 0x10, 0x8B, 0xB7, 0, 0, 0, 0, 0x81, 0xFE, 0xB0, 0xE0, 0x7A, 0x88
 };
 static constexpr std::array<uint8_t, 3> ActorTableLoad{0x4C, 0x8B, 0x3D};
 static constexpr std::array<uint8_t, 4> ActorReadyHead{0x4C, 0x89, 0xF9, 0xE8};
 static constexpr std::array<uint8_t, 11> ActorReadyTail{
-	0x4D, 0x8D, 0xB7, 0xD8, 0x5D, 0x00, 0x00, 0x4C, 0x89, 0xF1, 0xE8
+	0x4D, 0x8D, 0xB7, 0, 0, 0, 0, 0x4C, 0x89, 0xF1, 0xE8
 };
 static constexpr std::array<uint8_t, 12> ActorRefreshEntry{
 	0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53
@@ -47,11 +50,22 @@ static constexpr std::array<uint8_t, 10> ProgressionReferenceHead{
 	0x44, 0x8B, 0xB6, 0x0C, 0x05, 0x00, 0x00, 0x48, 0x8B, 0x3D
 };
 static constexpr std::array<uint8_t, 18> ProgressionReferenceTail{
-	0x48, 0x8D, 0x8F, 0x30, 0x32, 0x00, 0x00, 0x48, 0x8B, 0x87, 0x30, 0x32, 0x00, 0x00, 0x48, 0x8D, 0x55, 0xB0
+	0x48, 0x8D, 0x8F, 0, 0, 0, 0, 0x48, 0x8B, 0x87, 0, 0, 0, 0, 0x48, 0x8D, 0x55, 0xB0
 };
-static constexpr std::array<uint8_t, 13> ProgressionMapLookup{
-	0x8B, 0x97, 0x60, 0xD7, 0x0E, 0x00, 0x44, 0x21, 0xF2, 0x48, 0x8B, 0x87, 0x38
+static constexpr std::array<uint8_t, 23> ProgressionMapLookup{
+	0x8B, 0x97, 0, 0, 0, 0, 0x44, 0x21, 0xF2, 0x48, 0x8B, 0x87, 0, 0, 0, 0, 0x4C, 0x8B, 0x87, 0, 0, 0, 0
 };
+
+struct FMasteryProgressionLayout
+{
+	uint32_t CurrentCharacterOffset;
+	uint32_t StatusMapOffset;
+};
+
+static constexpr std::array<FMasteryProgressionLayout, 2> ProgressionLayouts{{
+	{0x3230, 0xED738},
+	{0x3300, 0xEDA98}
+}};
 
 static constexpr std::array<uint8_t, 10> OverviewSortEntry{
 	0x8B, 0x8E, 0x0C, 0x05, 0x00, 0x00, 0x4C, 0x89, 0xEA, 0xE8
@@ -71,8 +85,12 @@ static constexpr std::array<uint8_t, 27> OverviewPhaseViewEntry{
 static constexpr std::array<uint8_t, 16> OverviewCopyCallEntry{
 	0x44, 0x89, 0x4D, 0xC0, 0x48, 0x8D, 0x8F, 0xF0, 0x00, 0x00, 0x00, 0x48, 0x89, 0x4D, 0xD8, 0xE8
 };
-static constexpr std::array<uint8_t, 12> OverviewCopyDoneEntry{
-	0x44, 0x89, 0xBF, 0x60, 0x5C, 0x00, 0x00, 0x89, 0x75, 0xC4, 0x89, 0xF0
+static constexpr std::array<std::array<uint8_t, 12>, 2> OverviewCopyDoneEntries{{
+	{0x44, 0x89, 0xBF, 0x60, 0x5C, 0x00, 0x00, 0x89, 0x75, 0xC4, 0x89, 0xF0},
+	{0x44, 0x89, 0xBF, 0x70, 0x5C, 0x00, 0x00, 0x89, 0x75, 0xC4, 0x89, 0xF0}
+}};
+static constexpr std::array<uint32_t, 2> CharacterPairOffsets{
+	0x59F0, 0x5A00
 };
 static constexpr std::array<uint8_t, 20> OverviewStatusCopyEntry{
 	0x55, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x6C, 0x24, 0x20, 0x48, 0xC7, 0x45, 0x00,
@@ -82,6 +100,8 @@ static constexpr size_t OverviewCopyCallOffset = 0xDB;
 static constexpr size_t OverviewAppendFromList = 0x0E;
 static constexpr size_t OverviewAppendFromPreset = 0x275;
 static constexpr size_t RelativeCallSize = 5;
+static constexpr uint32_t ActorPresetDistance = 0x3C8;
+static constexpr uint32_t ActorInventoryDistance = 0x20;
 
 static bool CompareSkillIndex(const FMasterySkill& Left, const FMasterySkill& Right);
 static std::optional<size_t> DecodeCall(std::span<const uint8_t> Code, size_t Offset);
@@ -320,6 +340,21 @@ std::optional<FMasteryBinding> FMasteryBinding::Resolve(std::span<const uint8_t>
 		return std::nullopt;
 	}
 
+	const size_t AlternateOffset = *Activate + ActivateEntry.size();
+	const size_t BaseOffset = AlternateOffset + sizeof(uint32_t) + AlternateCharacterCheck.size();
+	if (!StartsWith(Code, AlternateOffset + sizeof(uint32_t), AlternateCharacterCheck) ||
+		BaseOffset > Code.size() || sizeof(uint32_t) > Code.size() - BaseOffset)
+	{
+		return std::nullopt;
+	}
+
+	const uint32_t CharacterPair = ReadWord(Code.data(), BaseOffset);
+	if (std::find(CharacterPairOffsets.begin(), CharacterPairOffsets.end(), CharacterPair) == CharacterPairOffsets.end() ||
+		ReadWord(Code.data(), AlternateOffset) != CharacterPair + sizeof(uint32_t))
+	{
+		return std::nullopt;
+	}
+
 	for (const size_t Call : PhaseActivateCalls)
 	{
 		if (DecodeCall(Code, Phase + Call) != Activate)
@@ -336,7 +371,10 @@ std::optional<FMasteryBinding> FMasteryBinding::Resolve(std::span<const uint8_t>
 		}
 	}
 
-	const std::optional<size_t> PhaseTail = FindUnique(Code, ActorPhaseTail);
+	std::array<uint8_t, ActorPhaseTail.size()> PhaseSignature = ActorPhaseTail;
+	const uint32_t ActorCharacter = CharacterPair + FMasteryBinding::ActorStatusOffset + sizeof(uint32_t);
+	std::memcpy(PhaseSignature.data() + 6, &ActorCharacter, sizeof(ActorCharacter));
+	const std::optional<size_t> PhaseTail = FindUnique(Code, PhaseSignature);
 	constexpr size_t TableLoadSize = 7;
 	const size_t PhaseHeadSize = ActorPhaseHead.size() - 1 + RelativeCallSize + TableLoadSize;
 	if (!PhaseTail || *PhaseTail < PhaseHeadSize || !StartsWith(Code, *PhaseTail - PhaseHeadSize, ActorPhaseHead))
@@ -352,7 +390,11 @@ std::optional<FMasteryBinding> FMasteryBinding::Resolve(std::span<const uint8_t>
 	}
 
 	const std::span<const uint8_t> ActorCode = Code.subspan(*PhaseTail, std::min<size_t>(0x1000, Code.size() - *PhaseTail));
-	const std::optional<size_t> ReadyTail = FindUnique(ActorCode, ActorReadyTail);
+	const uint32_t ActorPreset = CharacterPair + ActorPresetDistance;
+	const uint32_t ActorInventory = ActorPreset + ActorInventoryDistance;
+	std::array<uint8_t, ActorReadyTail.size()> ReadySignature = ActorReadyTail;
+	std::memcpy(ReadySignature.data() + 3, &ActorInventory, sizeof(ActorInventory));
+	const std::optional<size_t> ReadyTail = FindUnique(ActorCode, ReadySignature);
 	const size_t ReadyHeadSize = ActorReadyHead.size() - 1 + RelativeCallSize;
 	if (!ReadyTail || *ReadyTail < ReadyHeadSize)
 	{
@@ -366,19 +408,37 @@ std::optional<FMasteryBinding> FMasteryBinding::Resolve(std::span<const uint8_t>
 		return std::nullopt;
 	}
 
-	return FMasteryBinding{Phase, *Activate, *Deactivate, ActorPhase, Ready, TableReference};
+	return FMasteryBinding{Phase, *Activate, *Deactivate, ActorPhase, Ready, TableReference, CharacterPair, ActorPreset};
 }
 
-std::optional<size_t> FMasteryActivityBinding::ResolveReference(std::span<const uint8_t> Code)
+std::optional<FMasteryActivityBinding> FMasteryActivityBinding::Resolve(std::span<const uint8_t> Code)
 {
 	const std::optional<size_t> Head = FindUnique(Code, ProgressionReferenceHead);
-	if (!Head || !StartsWith(Code, *Head + ProgressionReferenceHead.size() + sizeof(int32_t), ProgressionReferenceTail) ||
-		!StartsWith(Code, *Head + 0x2D, ProgressionMapLookup))
+	if (!Head)
 	{
 		return std::nullopt;
 	}
 
-	return *Head + 7;
+	for (const FMasteryProgressionLayout& Layout : ProgressionLayouts)
+	{
+		std::array<uint8_t, ProgressionReferenceTail.size()> Reference = ProgressionReferenceTail;
+		std::memcpy(Reference.data() + 3, &Layout.CurrentCharacterOffset, sizeof(uint32_t));
+		std::memcpy(Reference.data() + 10, &Layout.CurrentCharacterOffset, sizeof(uint32_t));
+
+		const uint32_t Buckets = Layout.StatusMapOffset + 0x10;
+		const uint32_t Mask = Layout.StatusMapOffset + 0x28;
+		std::array<uint8_t, ProgressionMapLookup.size()> Map = ProgressionMapLookup;
+		std::memcpy(Map.data() + 2, &Mask, sizeof(Mask));
+		std::memcpy(Map.data() + 12, &Layout.StatusMapOffset, sizeof(uint32_t));
+		std::memcpy(Map.data() + 19, &Buckets, sizeof(Buckets));
+		if (StartsWith(Code, *Head + ProgressionReferenceHead.size() + sizeof(int32_t), Reference) &&
+			StartsWith(Code, *Head + 0x2D, Map))
+		{
+			return FMasteryActivityBinding{*Head + 7, Layout.StatusMapOffset, Buckets, Mask};
+		}
+	}
+
+	return std::nullopt;
 }
 
 std::optional<FMasteryOverviewBinding> FMasteryOverviewBinding::Resolve(std::span<const uint8_t> Code)
@@ -410,7 +470,7 @@ std::optional<FMasteryOverviewBinding> FMasteryOverviewBinding::Resolve(std::spa
 	const std::optional<size_t> CopyStatus = DecodeCall(Code, CopyCall);
 	const size_t AfterCopy = CopyCall + RelativeCallSize;
 	if (!CopyStatus || !StartsWith(Code, *CopyStatus, OverviewStatusCopyEntry) ||
-		!StartsWith(Code, AfterCopy, OverviewCopyDoneEntry))
+		(!StartsWith(Code, AfterCopy, OverviewCopyDoneEntries[0]) && !StartsWith(Code, AfterCopy, OverviewCopyDoneEntries[1])))
 	{
 		return std::nullopt;
 	}

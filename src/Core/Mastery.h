@@ -96,13 +96,22 @@ struct FMasteryBinding
 	size_t ActorPhaseCall = 0;
 	size_t ActorReady = 0;
 	size_t ActorTableReference = 0;
+	uint32_t CharacterPairOffset = 0;
+	uint32_t ActorPresetOffset = 0;
+
+	static constexpr uint32_t ActorStatusOffset = 0x120;
 
 	static std::optional<FMasteryBinding> Resolve(std::span<const uint8_t> Code);
 };
 
 struct FMasteryActivityBinding
 {
-	static std::optional<size_t> ResolveReference(std::span<const uint8_t> Code);
+	size_t Reference = 0;
+	uint32_t SentinelOffset = 0;
+	uint32_t BucketsOffset = 0;
+	uint32_t MaskOffset = 0;
+
+	static std::optional<FMasteryActivityBinding> Resolve(std::span<const uint8_t> Code);
 };
 
 struct FMasteryOverviewBinding

@@ -11,8 +11,7 @@
 			"displayName": "Visual Studio 2026 x64",
 			"generator": "Visual Studio 18 2026",
 			"architecture": "x64",
-			"binaryDir": "${sourceDir}/out/build/vs2026",
-			"installDir": "${sourceDir}/out/package"
+			"binaryDir": "${sourceDir}/build/vs2026"
 		}
 	],
 	"buildPresets": [

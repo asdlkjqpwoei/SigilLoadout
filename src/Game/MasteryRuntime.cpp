@@ -5,16 +5,10 @@
 #include <bitset>
 #include <format>
 
-static constexpr size_t CharacterPairOffset = 0x59F0;
 static constexpr size_t EffectStateOffset = 0x18;
 static constexpr size_t EffectStateStride = 0x38;
 static constexpr size_t EffectStateCount = 400;
 static constexpr uint32_t SkillboardGroup = 4;
-static constexpr size_t ActorStatusOffset = 0x120;
-static constexpr size_t ActorMasteryPresetOffset = 0x5DB8;
-static constexpr size_t NativeStatusSentinelOffset = 0xED738;
-static constexpr size_t NativeStatusBucketsOffset = 0xED748;
-static constexpr size_t NativeStatusMaskOffset = 0xED760;
 static constexpr size_t NativeStatusBucketSize = 16;
 static constexpr size_t NativeStatusNodeLimit = 64;
 static constexpr size_t TrackedActorLimit = 64;
@@ -28,11 +22,12 @@ static constexpr size_t MasterySlotLimit = 1000;
 
 using FEffectStates = std::array<FMasteryEffectState, EffectStateCount>;
 
-static uintptr_t FindNativeStatus(uintptr_t Progression, uint32_t Character);
+static uintptr_t FindNativeStatus(uintptr_t Progression, const FMasteryActivityBinding& Layout, uint32_t Character);
 static uint32_t GetCharacter(uint64_t CharacterPair);
 static bool IsSelected(std::span<const FMasterySkill> Skills, uint32_t Index);
 static bool ReadEffectState(uintptr_t Status, size_t Index, FMasteryEffectState& State);
-static bool ReadNativeState(uintptr_t Progression, uint32_t Character, FEffectStates& States);
+static bool ReadNativeState(uintptr_t Progression, const FMasteryActivityBinding& Layout, uint32_t CharacterPairOffset,
+	uint32_t Character, FEffectStates& States);
 static bool ReadOverviewSkills(uintptr_t Overview, std::bitset<MasterySlotLimit>& Active);
 static bool ReadStatusEffects(uintptr_t Status, FEffectStates& States);
 static bool ReadWord(uintptr_t Address, uint32_t& Value);
@@ -85,7 +80,7 @@ FValue FMasteryRuntime::ReadNativeMasteries(const FMasteryCatalog& Catalog) cons
 	for (const FMasterySkills::value_type& Entry : Catalog.GetSkills())
 	{
 		FEffectStates States;
-		if (!ReadNativeState(Progression, Entry.first, States))
+		if (!ReadNativeState(Progression, ActivityLayout, ActorLayout.CharacterPairOffset, Entry.first, States))
 		{
 			continue;
 		}
@@ -242,11 +237,13 @@ void FMasteryRuntime::Install()
 		throw std::runtime_error("Could not validate the actor's mastery table reference.");
 	}
 
-	if (const std::optional<size_t> Reference = FMasteryActivityBinding::ResolveReference(std::span(Code, View.size)))
+	if (const std::optional<FMasteryActivityBinding> Activity = FMasteryActivityBinding::Resolve(std::span(Code, View.size)))
 	{
-		ProgressionAddress = ResolveGlobalReference(View, *Reference);
+		ActivityLayout = *Activity;
+		ProgressionAddress = ResolveGlobalReference(View, Activity->Reference);
 	}
 
+	ActorLayout = *Binding;
 	ResolvePhases = reinterpret_cast<FPhaseFunction>(Code + Binding->ResolvePhases);
 	Activate = reinterpret_cast<FActivateFunction>(Code + Binding->ActivateSlot);
 	Deactivate = reinterpret_cast<FDeactivateFunction>(Code + Binding->DeactivateSlot);
@@ -324,7 +321,7 @@ void FMasteryRuntime::ProjectOverviewPhases(const safetyhook::Context& Context) 
 
 	const uintptr_t Copy = Context.rdi + OverviewStatusOffset;
 	uint64_t CharacterPair = 0;
-	if (!gbfr::native::SafeReadUint64(Copy + CharacterPairOffset, CharacterPair))
+	if (!gbfr::native::SafeReadUint64(Copy + ActorLayout.CharacterPairOffset, CharacterPair))
 	{
 		return;
 	}
@@ -337,7 +334,7 @@ void FMasteryRuntime::ProjectOverviewPhases(const safetyhook::Context& Context) 
 
 	// The UI has already made its own status copy. Resolve the displayed actor's type and
 	// tier counts in that copy so the native overview can show the phases it unlocked.
-	if (Base != Character && !WriteWord(Copy + CharacterPairOffset, Character))
+	if (Base != Character && !WriteWord(Copy + ActorLayout.CharacterPairOffset, Character))
 	{
 		return;
 	}
@@ -355,7 +352,8 @@ bool FMasteryRuntime::RemoveExtraSkills(void* Status, uint32_t Character, std::s
 	uint64_t Progression = 0;
 	const uintptr_t Address = reinterpret_cast<uintptr_t>(Status);
 	if (Applied.empty() || !ReadStatusEffects(Address, Live) || !ProgressionAddress ||
-		!gbfr::native::SafeReadUint64(ProgressionAddress, Progression) || !ReadNativeState(Progression, Character, Native))
+		!gbfr::native::SafeReadUint64(ProgressionAddress, Progression) ||
+		!ReadNativeState(Progression, ActivityLayout, ActorLayout.CharacterPairOffset, Character, Native))
 	{
 		return false;
 	}
@@ -399,7 +397,7 @@ bool FMasteryRuntime::Resolve(void* Tables, void* Status, bool ResolveWithoutCha
 	uint64_t CharacterPair = 0;
 	const uintptr_t Address = reinterpret_cast<uintptr_t>(Status);
 	if ((!Current && !HasAppliedActors.load(std::memory_order_acquire)) || !Status || !Tables ||
-		!gbfr::native::SafeReadUint64(Address + CharacterPairOffset, CharacterPair))
+		!gbfr::native::SafeReadUint64(Address + ActorLayout.CharacterPairOffset, CharacterPair))
 	{
 		return false;
 	}
@@ -559,8 +557,8 @@ void FMasteryRuntime::OnActorReady(safetyhook::Context& Context)
 			gbfr::native::StatusIdentity Actor{};
 			uint64_t Preset = 0;
 			const bool InheritApplied = gbfr::native::SafeReadStatusIdentity(Context.r15, Actor) && Actor.context_mode == 1 &&
-				gbfr::native::SafeReadUint64(Context.r15 + ActorMasteryPresetOffset, Preset) && !Preset;
-			Runtime.Resolve(reinterpret_cast<void*>(Tables), reinterpret_cast<void*>(Context.r15 + ActorStatusOffset),
+				gbfr::native::SafeReadUint64(Context.r15 + Runtime.ActorLayout.ActorPresetOffset, Preset) && !Preset;
+			Runtime.Resolve(reinterpret_cast<void*>(Tables), reinterpret_cast<void*>(Context.r15 + FMasteryBinding::ActorStatusOffset),
 				false, InheritApplied);
 		}
 	}
@@ -592,14 +590,14 @@ void FMasteryRuntime::OnOverviewSkills(safetyhook::Context& Context)
 	}
 }
 
-static uintptr_t FindNativeStatus(uintptr_t Progression, uint32_t Character)
+static uintptr_t FindNativeStatus(uintptr_t Progression, const FMasteryActivityBinding& Layout, uint32_t Character)
 {
 	uint64_t Sentinel = 0;
 	uint64_t Buckets = 0;
 	uint32_t Mask = 0;
-	if (!gbfr::native::SafeReadUint64(Progression + NativeStatusSentinelOffset, Sentinel) || !Sentinel ||
-		!gbfr::native::SafeReadUint64(Progression + NativeStatusBucketsOffset, Buckets) || !Buckets ||
-		!ReadWord(Progression + NativeStatusMaskOffset, Mask) || Mask > 4095 || (Mask & (Mask + 1)))
+	if (!gbfr::native::SafeReadUint64(Progression + Layout.SentinelOffset, Sentinel) || !Sentinel ||
+		!gbfr::native::SafeReadUint64(Progression + Layout.BucketsOffset, Buckets) || !Buckets ||
+		!ReadWord(Progression + Layout.MaskOffset, Mask) || Mask > 4095 || (Mask & (Mask + 1)))
 	{
 		return 0;
 	}
@@ -667,17 +665,18 @@ static bool ReadEffectState(uintptr_t Status, size_t Index, FMasteryEffectState&
 	return true;
 }
 
-static bool ReadNativeState(uintptr_t Progression, uint32_t Character, FEffectStates& States)
+static bool ReadNativeState(uintptr_t Progression, const FMasteryActivityBinding& Layout, uint32_t CharacterPairOffset,
+	uint32_t Character, FEffectStates& States)
 {
 	if (!Progression)
 	{
 		return false;
 	}
 
-	const uintptr_t Status = FindNativeStatus(Progression, Character);
+	const uintptr_t Status = FindNativeStatus(Progression, Layout, Character);
 	uint64_t Identity = 0;
 	return Status && gbfr::native::SafeReadUint64(Status + CharacterPairOffset, Identity) &&
-		GetCharacter(Identity) == Character && ReadStatusEffects(Status, States) && FindNativeStatus(Progression, Character) == Status;
+		GetCharacter(Identity) == Character && ReadStatusEffects(Status, States) && FindNativeStatus(Progression, Layout, Character) == Status;
 }
 
 static bool ReadOverviewSkills(uintptr_t Overview, std::bitset<MasterySlotLimit>& Active)

@@ -1,7 +1,6 @@
 #include "Files.h"
 
 #include <Windows.h>
-#include <ShlObj.h>
 #include <array>
 #include <system_error>
 #include <yaml-cpp/yaml.h>
@@ -10,6 +9,11 @@ static FValue DecodeYaml(const YAML::Node& Node, unsigned Depth);
 static void EmitYaml(YAML::Emitter& Emitter, const FValue& Value);
 static void ThrowFileError(const FPath& Path, const char* Message, DWORD Code);
 static void WriteText(const FPath& Path, std::string_view Text);
+
+FPath FFiles::CacheDirectory(const FPath& ModDirectory)
+{
+	return ModDirectory / "Cache";
+}
 
 FPath FFiles::Executable()
 {
@@ -26,18 +30,6 @@ FPath FFiles::Executable()
 FPath FFiles::FromUtf8(std::string_view Value)
 {
 	return FPath(std::u8string_view(reinterpret_cast<const char8_t*>(Value.data()), Value.size()));
-}
-
-FPath FFiles::LocalData()
-{
-	PWSTR Directory = nullptr;
-	if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &Directory)))
-	{
-		throw std::runtime_error("Cannot locate LocalAppData.");
-	}
-
-	const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> Owner(Directory, CoTaskMemFree);
-	return FPath(Owner.get());
 }
 
 std::string FFiles::ToUtf8(const FPath& Value)
@@ -163,6 +155,8 @@ void FFiles::WriteBytes(const FPath& Path, std::span<const uint8_t> Bytes)
 void FFiles::WriteDocument(const FPath& Path, const FValue& Document)
 {
 	YAML::Emitter Emitter;
+	Emitter.SetIndent(2);
+	Emitter.SetNullFormat(YAML::LowerNull);
 	Emitter.SetOutputCharset(YAML::EscapeNonAscii);
 	EmitYaml(Emitter, Document);
 	if (!Emitter.good())
@@ -171,11 +165,6 @@ void FFiles::WriteDocument(const FPath& Path, const FValue& Document)
 	}
 
 	WriteText(Path, std::string_view(Emitter.c_str(), Emitter.size()));
-}
-
-void FFiles::WriteFlowDocument(const FPath& Path, const FValue& Document)
-{
-	WriteText(Path, Document.dump(2, ' ', true));
 }
 
 static FValue DecodeYaml(const YAML::Node& Node, unsigned Depth)
@@ -238,7 +227,7 @@ static void EmitYaml(YAML::Emitter& Emitter, const FValue& Value)
 		Emitter << YAML::BeginMap;
 		for (FValue::const_iterator Item = Value.begin(); Item != Value.end(); ++Item)
 		{
-			Emitter << YAML::Key << Item.key() << YAML::Value;
+			Emitter << YAML::Key << YAML::DoubleQuoted << Item.key() << YAML::Value;
 			EmitYaml(Emitter, Item.value());
 		}
 
@@ -248,17 +237,6 @@ static void EmitYaml(YAML::Emitter& Emitter, const FValue& Value)
 
 	if (Value.is_array())
 	{
-		bool IsRow = !Value.empty();
-		for (const FValue& Item : Value)
-		{
-			IsRow = IsRow && Item.is_primitive();
-		}
-
-		if (IsRow)
-		{
-			Emitter << YAML::Flow;
-		}
-
 		Emitter << YAML::BeginSeq;
 		for (const FValue& Item : Value)
 		{
@@ -283,7 +261,7 @@ static void EmitYaml(YAML::Emitter& Emitter, const FValue& Value)
 	}
 	else if (Value.is_number_float())
 	{
-		Emitter << Value.get<double>();
+		Emitter << Value.dump();
 	}
 	else if (Value.is_boolean())
 	{

@@ -3,7 +3,7 @@
 #include "State.h"
 
 #include <array>
-#include <optional>
+#include <set>
 #include <span>
 #include <unordered_map>
 
@@ -12,9 +12,10 @@ enum class ETable
 	LimitBonus,
 	SigilStatus,
 	SkillboardActions,
-	SkillboardGroup,
-	SkillboardUnlock,
+	Count,
 };
+
+using FTableEditKeys = std::set<uint32_t>;
 
 struct FTableSchema
 {
@@ -23,12 +24,15 @@ struct FTableSchema
 	size_t RowSize;
 	size_t KeyOffset;
 	size_t ValueOffset;
-	std::optional<EStateFile> Editor;
+	EStateFile Editor;
+	std::string_view Catalog;
 
-	static std::span<const FTableSchema> Supported();
+	static const FTableSchema& ForEditor(EStateFile File);
 	static const FTableSchema& Get(ETable Table);
+	static std::span<const FTableSchema> Supported();
 
 	std::string ArchivePath() const;
+	bool IsEditableKey(uint64_t Key, const FTableEditKeys& Keys) const;
 	bool IsValueField(size_t Offset) const;
 };
 
@@ -40,7 +44,11 @@ struct FTableEdit
 	std::array<float, 10> Values{};
 
 	static FValue ExtractImported(const FTableSchema& Schema, const FValue& Delta);
+	static FValue FilterEdits(const FTableSchema& Schema, const FValue& Edits, const FTableEditKeys& Keys);
+	static FValue FilterImport(const FTableSchema& Schema, const FValue& Delta, const FTableEditKeys& Keys);
+	static FTableEditKeys LoadKeys(const FTableSchema& Schema, const FPath& Assets);
 	static FValue MergeImport(const FValue& Edits, const FValue& Previous, const FValue& Incoming, EStateFile File);
+	static bool MigrateLegacy(const FTableSchema& Schema, FValue& Document, const FValue& Workspace, const FTableEditKeys& Keys);
 
 	static std::vector<FTableEdit> Parse(const FValue& Edits, EStateFile File);
 };
@@ -50,19 +58,18 @@ class FTable final
 public:
 	FTable(ETable Type, FBytes Data);
 
-	FValue Diff(const FTable& Changed) const;
 	void ApplyEdits(std::span<const FTableEdit> Edits);
-	void ApplyImport(const FValue& Delta, bool ValuesAreEdits = false);
+	std::vector<FTableEdit> ChangedValuesFrom(const FTable& Previous, std::span<const FTableEdit> Pending = {}) const;
+	FValue Diff(const FTable& Changed) const;
 
 	float ReadValue(size_t Row, unsigned Value) const;
+	uint32_t ReadWord(size_t Row, size_t Offset) const;
 	uint64_t RowKey(size_t Row) const;
+	void WriteWord(size_t Row, size_t Offset, uint32_t Word);
 
 	inline const FBytes& GetBytes() const { return Data; }
 	inline size_t GetRows() const { return Rows; }
 	inline const FTableSchema& GetSchema() const { return Schema; }
-
-	uint32_t ReadWord(size_t Row, size_t Offset) const;
-	void WriteWord(size_t Row, size_t Offset, uint32_t Word);
 
 private:
 	FTableSchema Schema;

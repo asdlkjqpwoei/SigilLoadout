@@ -12,6 +12,11 @@ int wmain(int Count, wchar_t** Arguments)
 	}
 
 	const std::wstring_view Mode = Arguments[1];
+	if (Mode == L"tracks" && Count == 2)
+	{
+		return RunActionTrackTests();
+	}
+
 	if (Mode == L"core" && (Count == 4 || Count == 5))
 	{
 		return RunCoreTests(Count - 1, Arguments + 1);

@@ -1,4 +1,97 @@
+# Local notes and presets
 /Notice.md
-/out/
-/.vs/
 /CMakeUserPresets.json
+
+# Build and staging directories
+/build/
+/out/
+/cmake-build-*/
+/_build/
+/Debug/
+/Release/
+/x64/
+
+# Generated CMake files
+CMakeCache.txt
+CMakeFiles/
+CTestTestfile.cmake
+CTestConfiguration.ini
+Testing/
+cmake_install.cmake
+install_manifest*.txt
+compile_commands.json
+_deps/
+.ninja_deps
+.ninja_log
+build.ninja
+rules.ninja
+
+# Visual Studio projects and local state
+.vs/
+ipch/
+*.sln
+*.slnx
+*.vcxproj
+*.vcxproj.filters
+*.suo
+*.user
+*.VC.db
+*.VC.opendb
+
+# Compiler and linker output
+*.obj
+*.pch
+*.ifc
+*.pdb
+*.ipch
+*.idb
+*.ilk
+*.iobj
+*.ipdb
+*.exp
+*.lib
+*.dll
+*.exe
+*.aps
+*.res
+*.tlog
+*.lastbuildstate
+
+# Managed build and test output
+bin/
+obj/
+TestResults/
+*.deps.json
+*.runtimeconfig.json
+*.runtimeconfig.dev.json
+*.nupkg
+*.snupkg
+
+# Frontend build and test output
+node_modules/
+.pnpm-store/
+.vite/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Mod runtime data
+/.sigilloadout-migrated
+/action_edits.yaml
+/actions.yaml
+/extra_masteries.yaml
+/game.yaml
+/globalparam_edits.yaml
+/imported_tables.yaml
+/limit_bonus.yaml
+/loadout.yaml
+/sigiledits.yaml
+/skillboard.yaml
+/track_edits.yaml
+*.yaml.*.tmp
+Cache/
+
+# Local logs and crash dumps
+*.log
+*.log.*
+*.dmp
