@@ -69,7 +69,7 @@ set_target_properties(PrepareAssets PROPERTIES
 sigil_use_files(PrepareAssets)
 target_include_directories(PrepareAssets SYSTEM PRIVATE "${SL_QUICKJS}")
 target_compile_definitions(PrepareAssets PRIVATE _WIN32_WINNT=0x0601)
-target_link_options(PrepareAssets PRIVATE /STACK:8388608)
+target_link_options(PrepareAssets PRIVATE /STACK:33554432)
 
 set_target_properties(Runtime PROPERTIES OUTPUT_NAME "SigilLoadout.Game"
 	"RUNTIME_OUTPUT_DIRECTORY_${_config}" "${CMAKE_CURRENT_BINARY_DIR}/bin")

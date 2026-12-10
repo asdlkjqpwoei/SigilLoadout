@@ -1,12 +1,15 @@
 set(_native "${CMAKE_BINARY_DIR}/game")
 set(_managed "${CMAKE_BINARY_DIR}/adapter")
 set(_loader "${PROJECT_SOURCE_DIR}/src/Game/Loader")
-set(_game_sources
+set(_game_cpp
 	"${PROJECT_SOURCE_DIR}/src/Game/Game.cpp"
 	"${PROJECT_SOURCE_DIR}/src/Game/GameSession.cpp"
+	"${PROJECT_SOURCE_DIR}/src/Game/MasteryRuntime.cpp"
+)
+set(_game_sources
+	${_game_cpp}
 	"${PROJECT_SOURCE_DIR}/src/Game/GameSession.h"
 	"${PROJECT_SOURCE_DIR}/src/Game/LayoutResolver.patch"
-	"${PROJECT_SOURCE_DIR}/src/Game/MasteryRuntime.cpp"
 	"${PROJECT_SOURCE_DIR}/src/Game/MasteryRuntime.h"
 	"${_loader}/Mod.cs"
 	"${_loader}/ModConfig.json"
@@ -14,6 +17,15 @@ set(_game_sources
 set_source_files_properties(${_game_sources} PROPERTIES HEADER_FILE_ONLY TRUE)
 source_group("Game integration" FILES ${_game_sources})
 target_sources(SigilLoadout PRIVATE ${_game_sources})
+
+# Include the game sources in IntelliSense while their own build compiles them.
+set(_engine "${SL_UPSTREAM}/GBFR.SigilLoadout.Native")
+set_source_files_properties(${_game_cpp} PROPERTIES VS_TOOL_OVERRIDE ClCompile)
+set_property(SOURCE ${_game_cpp} PROPERTY VS_SETTINGS
+	"ExcludedFromBuild=$([MSBuild]::ValueOrDefault('$(DesignTimeBuild)', 'false').Equals('false', StringComparison.OrdinalIgnoreCase))"
+	"AdditionalIncludeDirectories=%(AdditionalIncludeDirectories)\;${_native}/$<CONFIG>/generated\;${_engine}\;${_engine}/third_party"
+	"PreprocessorDefinitions=%(PreprocessorDefinitions)\;GBFR20_NATIVE_EXPORTS"
+)
 
 set(SL_NATIVE_DLL "${_native}/$<CONFIG>/bin/SigilLoadout.Game.dll")
 set(SL_ASSET_BUILDER "${_native}/$<CONFIG>/bin/PrepareAssets.exe")

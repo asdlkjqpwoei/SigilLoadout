@@ -65,7 +65,8 @@ FFrontendScript::FFrontendScript()
 		throw std::runtime_error("Cannot create the frontend compiler runtime.");
 	}
 
-	JS_SetMaxStackSize(Runtime.get(), 6u << 20);
+	// Leave headroom below PrepareAssets' 32 MiB stack reserve for native calls in Debug builds.
+	JS_SetMaxStackSize(Runtime.get(), 24u << 20);
 	Context.reset(JS_NewContext(Runtime.get()));
 	if (!Context)
 	{
