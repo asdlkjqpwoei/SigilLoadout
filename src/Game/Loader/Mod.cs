@@ -161,6 +161,7 @@ public class Mod : IMod
 			return 0;
 		}
 
+		nint Buffer = 0;
 		try
 		{
 			string Path = Marshal.PtrToStringUTF8(Name) ?? throw new InvalidDataException("Missing table name.");
@@ -170,13 +171,18 @@ public class Mod : IMod
 				return 0;
 			}
 
-			nint Buffer = Marshal.AllocHGlobal(Bytes.Length);
+			Buffer = Marshal.AllocHGlobal(Bytes.Length);
 			Marshal.Copy(Bytes, 0, Buffer, Bytes.Length);
 			Size = (uint)Bytes.Length;
 			return Buffer;
 		}
 		catch (Exception Error)
 		{
+			if (Buffer != 0)
+			{
+				Marshal.FreeHGlobal(Buffer);
+			}
+
 			LogText(Error.ToString());
 			return 0;
 		}

@@ -27,7 +27,12 @@ static constexpr wchar_t HomePage[] = L"https://sigilloadout.local/index.html";
 static constexpr UINT ResponseMessage = WM_APP + 47;
 static constexpr UINT_PTR ToolSubclass = 1;
 static constexpr UINT_PTR StartupTimer = 2;
+static constexpr UINT_PTR ResponseTimer = 3;
 static constexpr UINT StartupTimeout = 30000;
+static constexpr UINT ResponsePollInterval = 500;
+static constexpr size_t MaxCommandBytes = 16u * 1024u * 1024u;
+static constexpr size_t MaxQueuedBytes = 32u * 1024u * 1024u;
+static constexpr size_t MaxOutstandingCommands = 128;
 static constexpr int ToolOuterWidth = 916;
 static constexpr int ToolOuterHeight = 839;
 
@@ -38,6 +43,41 @@ static BOOL CALLBACK FindToolWindow(HWND Window, LPARAM Result);
 static void BringForward(HWND Window);
 static int FrameWidth(HWND Window, const RECT& Bounds);
 static std::optional<RECT> WorkArea(HWND Window);
+
+struct FDesktopRequest
+{
+	FValue Command;
+	size_t Bytes;
+};
+
+struct FDesktopResponse
+{
+	winrt::hstring Payload;
+	winrt::hstring SaveError;
+};
+
+static FValue ReadCommand(std::string_view Wire, FValue& Id)
+{
+	if (Wire.size() > MaxCommandBytes)
+	{
+		// Bridge.ts sends the numeric ID first. Only inspect that field on oversized input.
+		const size_t End = Wire.substr(0, 128).find(',');
+		if (End != std::string_view::npos)
+		{
+			const FValue Header = FValue::parse(std::string(Wire.substr(0, End)) + "}", nullptr, false);
+			if (Header.contains("id") && Header.at("id").is_number_unsigned())
+			{
+				Id = Header.at("id");
+			}
+		}
+
+		throw std::runtime_error("Desktop command is too large.");
+	}
+
+	FValue Request = FValue::parse(Wire);
+	Id = Request.at("id");
+	return Request;
+}
 
 static int FrameWidth(HWND Window, const RECT& Bounds)
 {
@@ -98,6 +138,8 @@ protected:
 	void UpdateSizeLimits(MINMAXINFO& Limits) const;
 
 	void DrainResponses();
+	void PostResponse(const winrt::hstring& Message);
+	void QueueCommand(FValue Request, size_t Bytes);
 	void RunCommands(std::stop_token Stop);
 	void StopWorker();
 	static void WorkerMain(std::stop_token Stop, FDesktop* Desktop);
@@ -119,8 +161,12 @@ private:
 	int LastDpi = 0;
 	std::mutex Lock;
 	std::condition_variable Ready;
-	std::deque<FValue> Requests;
-	std::deque<winrt::hstring> Responses;
+	std::deque<FDesktopRequest> Requests;
+	std::deque<FDesktopResponse> Responses;
+	size_t Outstanding = 0;
+	size_t RequestBytes = 0;
+	size_t ResponseBytes = 0;
+	bool bResponsePosted = false;
 	std::jthread Worker;
 };
 
@@ -147,6 +193,7 @@ void FDesktop::OnClosed(const winrt::Windows::Foundation::IInspectable&,
 {
 	bStarting = false;
 	KillTimer(Handle, StartupTimer);
+	KillTimer(Handle, ResponseTimer);
 	RemovePropW(Handle, ToolWindowProperty);
 	if (View)
 	{
@@ -213,31 +260,25 @@ void FDesktop::OnMessage(const winrt::Microsoft::Web::WebView2::Core::CoreWebVie
 	try
 	{
 		const std::string Wire = winrt::to_string(Arguments.WebMessageAsJson());
-		if (Wire.size() > 16u * 1024u * 1024u)
-		{
-			throw std::runtime_error("Desktop command is too large.");
-		}
-
-		FValue Request = FValue::parse(Wire);
-		Id = Request.at("id");
+		FValue Request = ReadCommand(Wire, Id);
 		const std::string& Method = Request.at("method").get_ref<const std::string&>();
 		if (Method == "startup.Present")
 		{
 			Present();
-			Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
+			PostResponse(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
 			return;
 		}
 
 		if (Method == "shellservice.FitToolbar")
 		{
 			FitToolbar(Request.at("args"));
-			Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
+			PostResponse(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
 			return;
 		}
 
 		if (Method == "shellservice.MinimiseApp" || Method == "shellservice.SetTrayExitLabel")
 		{
-			Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
+			PostResponse(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
 			if (Method == "shellservice.MinimiseApp")
 			{
 				ShowWindow(Handle, SW_MINIMIZE);
@@ -254,27 +295,22 @@ void FDesktop::OnMessage(const winrt::Microsoft::Web::WebView2::Core::CoreWebVie
 			const FPath Path = PickPath(Handle, Method == "extras.ImportTable", Language);
 			if (Path.empty())
 			{
-				Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
+				PostResponse(winrt::to_hstring(FValue({{"id", Id}, {"data", nullptr}}).dump()));
 				return;
 			}
 
 			Request["picked"] = FFiles::ToUtf8(Path);
 		}
 
-		{
-			std::lock_guard Guard(Lock);
-			Requests.push_back(std::move(Request));
-		}
-
-		Ready.notify_one();
+		QueueCommand(std::move(Request), Wire.size());
 	}
 	catch (const winrt::hresult_error& Error)
 	{
-		Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"error", winrt::to_string(Error.message())}}).dump()));
+		PostResponse(winrt::to_hstring(FValue({{"id", Id}, {"error", winrt::to_string(Error.message())}}).dump()));
 	}
 	catch (const std::exception& Error)
 	{
-		Browser.PostWebMessageAsJson(winrt::to_hstring(FValue({{"id", Id}, {"error", Error.what()}}).dump()));
+		PostResponse(winrt::to_hstring(FValue({{"id", Id}, {"error", Error.what()}}).dump()));
 	}
 }
 
@@ -315,7 +351,7 @@ void FDesktop::OnStartupFinished(const winrt::Windows::Foundation::IAsyncAction&
 LRESULT CALLBACK FDesktop::WindowProcedure(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR Id, DWORD_PTR Context)
 {
 	FDesktop& Desktop = *reinterpret_cast<FDesktop*>(Context);
-	if (Message == ResponseMessage)
+	if (Message == ResponseMessage || (Message == WM_TIMER && WParam == ResponseTimer))
 	{
 		Desktop.DrainResponses();
 		return 0;
@@ -484,20 +520,73 @@ void FDesktop::UpdateSizeLimits(MINMAXINFO& Limits) const
 	Limits.ptMinTrackSize = {Width, Height};
 }
 
+void FDesktop::QueueCommand(FValue Request, size_t Bytes)
+{
+	{
+		std::lock_guard Guard(Lock);
+		if (Outstanding >= MaxOutstandingCommands || Bytes > MaxQueuedBytes - RequestBytes)
+		{
+			throw std::runtime_error("The desktop command queue is full. Please try again.");
+		}
+
+		Requests.push_back({std::move(Request), Bytes});
+		// Keep a UI-thread fallback active until every accepted command has a reply,
+		// even if the last PostMessageW fails and no more commands arrive.
+		if (!Outstanding && !SetTimer(Handle, ResponseTimer, ResponsePollInterval, nullptr))
+		{
+			Requests.pop_back();
+			throw std::runtime_error("Cannot schedule desktop responses.");
+		}
+
+		++Outstanding;
+		RequestBytes += Bytes;
+	}
+
+	Ready.notify_one();
+}
+
 void FDesktop::DrainResponses()
 {
-	std::deque<winrt::hstring> Local;
+	std::deque<FDesktopResponse> Local;
 	{
 		std::lock_guard Guard(Lock);
 		Local.swap(Responses);
+		bResponsePosted = false;
+		ResponseBytes = 0;
+		Outstanding -= Local.size();
+		if (!Outstanding)
+		{
+			KillTimer(Handle, ResponseTimer);
+		}
 	}
 
-	for (const winrt::hstring& Response : Local)
+	Ready.notify_one();
+	for (const FDesktopResponse& Response : Local)
 	{
-		if (Browser)
+		if (!Response.SaveError.empty())
 		{
-			Browser.PostWebMessageAsJson(Response);
+			PostResponse(Response.SaveError);
 		}
+
+		PostResponse(Response.Payload);
+	}
+}
+
+void FDesktop::PostResponse(const winrt::hstring& Message)
+{
+	if (!Browser)
+	{
+		return;
+	}
+
+	try
+	{
+		Browser.PostWebMessageAsJson(Message);
+	}
+	catch (const winrt::hresult_error& Error)
+	{
+		// A disconnected page must not abort the rest of the batch or unwind into Win32.
+		OutputDebugStringW(Error.message().c_str());
 	}
 }
 
@@ -508,7 +597,9 @@ void FDesktop::RunCommands(std::stop_token Stop)
 		FValue Request;
 		{
 			std::unique_lock Guard(Lock);
-			while (Requests.empty() && !Stop.stop_requested())
+			// Pause between commands when the UI falls behind. On shutdown, finish
+			// accepted saves without waiting for the closing window to read replies.
+			while ((Requests.empty() || ResponseBytes >= MaxQueuedBytes) && !Stop.stop_requested())
 			{
 				Ready.wait(Guard);
 			}
@@ -518,7 +609,8 @@ void FDesktop::RunCommands(std::stop_token Stop)
 				return;
 			}
 
-			Request = std::move(Requests.front());
+			RequestBytes -= Requests.front().Bytes;
+			Request = std::move(Requests.front().Command);
 			Requests.pop_front();
 		}
 
@@ -552,21 +644,19 @@ void FDesktop::RunCommands(std::stop_token Stop)
 		}
 
 		winrt::hstring Payload = winrt::to_hstring(Response.dump());
-		bool bNotify = false;
 		{
 			std::lock_guard Guard(Lock);
-			bNotify = Responses.empty();
-			if (!SaveError.empty())
+			if (Stop.stop_requested())
 			{
-				Responses.push_back(std::move(SaveError));
+				continue;
 			}
 
-			Responses.push_back(std::move(Payload));
-		}
-
-		if (bNotify)
-		{
-			PostMessageW(Handle, ResponseMessage, 0, 0);
+			ResponseBytes += (static_cast<size_t>(Payload.size()) + SaveError.size()) * sizeof(wchar_t);
+			Responses.push_back({std::move(Payload), std::move(SaveError)});
+			if (!bResponsePosted)
+			{
+				bResponsePosted = PostMessageW(Handle, ResponseMessage, 0, 0) != FALSE;
+			}
 		}
 	}
 }
@@ -581,6 +671,9 @@ void FDesktop::StopWorker()
 	{
 		std::lock_guard Guard(Lock);
 		Worker.request_stop();
+		Responses.clear();
+		ResponseBytes = 0;
+		Outstanding = 0;
 	}
 
 	Ready.notify_one();

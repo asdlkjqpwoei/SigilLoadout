@@ -41,6 +41,7 @@ function preparePresentation(frontend) {
 
 	editText(join(frontend, "src", "App.tsx"), patchApp);
 	editText(join(frontend, "src", "components", "ActionsPanel.tsx"), patchActionsPanel);
+	editText(join(frontend, "src", "components", "actions-table", "useClipboardHistory.ts"), patchClipboardHistory);
 	editText(join(frontend, "src", "components", "actions-table", "useColumnMeasure.ts"), patchColumnMeasure);
 	editText(join(frontend, "src", "components", "GlobalParamList.tsx"), patchGlobalParamList);
 	editText(join(frontend, "src", "components", "GlobalParamPanel.tsx"), patchGlobalParamPanel);
@@ -241,6 +242,28 @@ function patchCaptainLists(source) {
 		'if (seen.has(sameContent) && character.id !== "PL0000" && character.id !== "PL0100") {\n\t\t\treturn false\n\t\t}');
 }
 
+function patchClipboardHistory(source) {
+	const push = "undoRef.current.push(";
+	if (source.split(push).length - 1 !== 3) {
+		throw new Error("The action table undo operations changed upstream.");
+	}
+
+	// Preserve an entire paste as one undo step, even when it alone exceeds the cell budget.
+	return source.replaceAll(push, "recordUndo(undoRef.current, ") + `
+function recordUndo(history: UndoEntry[][], step: UndoEntry[]) {
+	history.push(step)
+	let cells = step.length
+	for (let index = history.length - 2; index >= 0; --index) {
+		cells += history[index].length
+		if (history.length - index > 100 || cells > 50_000) {
+			history.splice(0, index + 1)
+			break
+		}
+	}
+}
+`;
+}
+
 function patchColumnMeasure(source) {
 	source = replaceRequired(source, 'import type {ColumnSizingState} from "@tanstack/react-table"',
 		'import type {ColumnSizingState} from "@tanstack/react-table"\nimport {measureActionColumns} from "./ActionColumnWidths"');
@@ -350,10 +373,14 @@ function patchSettings(source) {
 
 function patchSkillboardPanel(source) {
 	source = replaceRequired(source, 'import type { Lang } from "@/lib/lang";',
-		'import type { Lang } from "@/lib/lang";\nimport { loadCatalog, masteryRankLabel, useLocaleCatalog } from "@/lib/Locale";');
+		'import type { Lang } from "@/lib/lang";\nimport { messages } from "@/lib/messages";\nimport { loadCatalog, masteryRankLabel, useLocaleCatalog } from "@/lib/Locale";');
 	source = replaceRequired(source, "    LoadSkillboard,\n    LoadSkillboardCharacters,\n", "");
 	source = replaceRequired(source, "    const [text, setText] = useState<Text | null>(null)",
-		'    const text = useLocaleCatalog<Text>("skillboardservice.LoadSkillboard", lang)');
+		'    const text = useLocaleCatalog<Text>("skillboardservice.LoadSkillboard", lang)\n    const [saveError, setSaveError] = useState("")');
+	source = replaceRequired(source, "        SaveSkillboardEdits([...next].map(([key, v]) => ({ key, values: v }))).catch(() => {})",
+		'        setSaveError("")\n        SaveSkillboardEdits([...next].map(([key, v]) => ({ key, values: v }))).catch(error => setSaveError(String(error)))');
+	source = replaceRequired(source, '<div className="flex h-full min-h-0 flex-col page-padding">',
+		'<div className="flex h-full min-h-0 flex-col page-padding">\n            {saveError && <p role="alert" className="text-destructive">{messages[lang].writeFailed} {saveError}</p>}');
 	source = replaceRequired(source, "            LoadSkillboardCharacters() as Promise<Skeleton | null>,\n            LoadSkillboard(lang) as Promise<Text | null>,",
 		'            loadCatalog<Skeleton | null>("skillboardservice.LoadSkillboardCharacters"),');
 	source = replaceRequired(source, "]).then(([loaded, loadedText, loadedEdits]) => {", "]).then(([loaded, loadedEdits]) => {");

@@ -19,12 +19,12 @@ FBytes FGameFileAccess::ReadEffective(const std::string& Name) const
 {
 	uint32_t Size = 0;
 	const uint8_t* Data = Read(Name.c_str(), &Size);
+	const std::unique_ptr<const uint8_t, FReleaseGameFile> Owner(Data, Release);
 	if (!Data || !Size)
 	{
 		throw std::runtime_error("Utility Manager could not read " + Name);
 	}
 
-	const std::unique_ptr<const uint8_t, FReleaseGameFile> Owner(Data, Release);
 	return FBytes(Data, Data + Size);
 }
 
