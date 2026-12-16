@@ -38,13 +38,15 @@ std::string FActionMessage::ArchivePath(std::string Filename)
 
 bool FActionMessage::CharacterCode(std::string_view Code)
 {
-	return Code.size() == 6 && Code.substr(0, 2).find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string_view::npos &&
+	return Code.size() == 6 &&
+		Code.substr(0, 2).find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string_view::npos &&
 		Code.find_first_not_of("0123456789abcdef", 2) == std::string_view::npos;
 }
 
 std::string FActionMessage::GlobalTableName(std::string_view Table)
 {
-	if (!Table.ends_with(".msg") || Table.find_first_of("/\\:") != std::string_view::npos || Table.find("..") != std::string_view::npos)
+	if (!Table.ends_with(".msg") || Table.find_first_of("/\\:") != std::string_view::npos ||
+		Table.find("..") != std::string_view::npos)
 	{
 		throw std::runtime_error("Invalid global parameter table name.");
 	}
@@ -55,12 +57,14 @@ std::string FActionMessage::GlobalTableName(std::string_view Table)
 std::string FActionMessage::ActionField(const FMessagePack& Table, size_t Field)
 {
 	const FMessageNode& Node = Table.GetNode(Field);
+
 	if (Node.Type != EMessageType::Array)
 	{
 		return Table.Text(Field);
 	}
 
 	FValue Items = FValue::array();
+
 	for (size_t Child = Field + 1; Child < Node.Next; Child = Table.GetNode(Child).Next)
 	{
 		Items.push_back(Table.Text(Child));
@@ -69,13 +73,15 @@ std::string FActionMessage::ActionField(const FMessagePack& Table, size_t Field)
 	return Items.dump();
 }
 
-FActionMessageEdits FActionMessage::BuildCharacter(std::string_view Character, const FMessagePack& Original, const FValue& Edits, bool DropStale)
+FActionMessageEdits FActionMessage::BuildCharacter(
+	std::string_view Character, const FMessagePack& Original, const FValue& Edits, bool DropStale)
 {
 	const std::vector<FCharacterAction> Records = ReadActions(Original);
-	const std::set<std::string, std::less<>> Columns = Records.empty()
-		? std::set<std::string, std::less<>>() : CharacterColumns(Original, Records.front().Node);
+	const std::set<std::string, std::less<>> Columns =
+		Records.empty() ? std::set<std::string, std::less<>>() : CharacterColumns(Original, Records.front().Node);
 	const FActionChanges Changes = CharacterChanges(Character, Edits);
 	FValue Kept = FValue::array();
+
 	for (const FValue& Edit : Edits)
 	{
 		if (Edit.at("char").get_ref<const std::string&>() != Character && !Edit.at("value").is_null())
@@ -85,17 +91,22 @@ FActionMessageEdits FActionMessage::BuildCharacter(std::string_view Character, c
 	}
 
 	std::map<size_t, std::string> Replacements;
+
 	for (const FActionChanges::value_type& Change : Changes)
 	{
 		const std::string& Id = Change.first.first;
 		const std::string& Field = Change.first.second;
+
 		if (!Columns.contains(Field))
 		{
 			continue;
 		}
 
-		const std::vector<FCharacterAction>::const_iterator Record = std::ranges::find(Records, Id, &FCharacterAction::Id);
-		const std::optional<size_t> Node = Record == Records.end() ? std::nullopt : Original.FindKey(Record->Node, Field);
+		const std::vector<FCharacterAction>::const_iterator Record =
+			std::ranges::find(Records, Id, &FCharacterAction::Id);
+		const std::optional<size_t> Node =
+			Record == Records.end() ? std::nullopt : Original.FindKey(Record->Node, Field);
+
 		if (!Node)
 		{
 			if (DropStale)
@@ -121,10 +132,14 @@ FActionMessageEdits FActionMessage::BuildCharacter(std::string_view Character, c
 	return {std::move(Kept), Replacements.empty() ? FBytes() : Original.ReplaceScalars(Replacements)};
 }
 
-FActionMessageEdits FActionMessage::BuildGlobal(std::string_view Table, const FMessagePack& Original, const FValue& Previous,
-	FGlobalChanges Changes, bool DropStale)
+FActionMessageEdits FActionMessage::BuildGlobal(std::string_view Table,
+	const FMessagePack& Original,
+	const FValue& Previous,
+	FGlobalChanges Changes,
+	bool DropStale)
 {
 	FValue Kept = FValue::array();
+
 	for (const FValue& Edit : Previous)
 	{
 		if (Edit.at("table").get_ref<const std::string&>() != Table)
@@ -134,9 +149,11 @@ FActionMessageEdits FActionMessage::BuildGlobal(std::string_view Table, const FM
 	}
 
 	std::map<size_t, std::string> Replacements;
+
 	for (const FMessageField& Field : Original.Fields())
 	{
 		const std::map<std::string, std::string, std::less<>>::iterator Change = Changes.find(Field.Path);
+
 		if (Change == Changes.end())
 		{
 			continue;
@@ -162,11 +179,13 @@ FActionMessageEdits FActionMessage::BuildGlobal(std::string_view Table, const FM
 FActionChanges FActionMessage::CharacterChanges(std::string_view Character, const FValue& Edits)
 {
 	FActionChanges Result;
+
 	for (const FValue& Edit : Edits)
 	{
 		if (Edit.at("char").get_ref<const std::string&>() == Character && !Edit.at("value").is_null())
 		{
-			Result[{Edit.at("id").get<std::string>(), Edit.at("field").get<std::string>()}] = Edit.at("value").get<std::string>();
+			Result[{Edit.at("id").get<std::string>(), Edit.at("field").get<std::string>()}] =
+				Edit.at("value").get<std::string>();
 		}
 	}
 
@@ -176,10 +195,12 @@ FActionChanges FActionMessage::CharacterChanges(std::string_view Character, cons
 std::set<std::string, std::less<>> FActionMessage::CharacterColumns(const FMessagePack& Table, size_t FirstRecord)
 {
 	std::set<std::string, std::less<>> Columns;
+
 	for (size_t Key = FirstRecord + 1; Key < Table.GetNode(FirstRecord).Next;)
 	{
 		const size_t Value = Table.GetNode(Key).Next;
 		std::string Name = Table.Text(Key);
+
 		if (Name != "id_" && Name != "actionName_" && Name != "abilityTag_")
 		{
 			Columns.emplace(std::move(Name));
@@ -194,6 +215,7 @@ std::set<std::string, std::less<>> FActionMessage::CharacterColumns(const FMessa
 FGlobalChanges FActionMessage::GlobalEdits(std::string_view Table, const FValue& Edits)
 {
 	FGlobalChanges Result;
+
 	for (const FValue& Edit : Edits)
 	{
 		if (Edit.at("table").get_ref<const std::string&>() == Table && !Edit.at("value").is_null())
@@ -208,6 +230,7 @@ FGlobalChanges FActionMessage::GlobalEdits(std::string_view Table, const FValue&
 bool FActionMessage::IsActionValue(const FMessagePack& Table, size_t Node)
 {
 	const FMessageNode& Value = Table.GetNode(Node);
+
 	if (Value.Type != EMessageType::Array)
 	{
 		return IsGlobalValue(Value.Type);
@@ -232,6 +255,7 @@ bool FActionMessage::IsGlobalValue(EMessageType Type)
 std::vector<FCharacterAction> FActionMessage::ReadActions(const FMessagePack& Table)
 {
 	const FMessageNode& Root = Table.GetNode(0);
+
 	if (Root.Type != EMessageType::Map)
 	{
 		throw std::runtime_error("The root of the action table must be a map.");
@@ -239,12 +263,15 @@ std::vector<FCharacterAction> FActionMessage::ReadActions(const FMessagePack& Ta
 
 	std::vector<FCharacterAction> Result;
 	std::set<std::string, std::less<>> Seen;
+
 	for (size_t Key = 1; Key < Root.Next;)
 	{
 		const size_t Record = Table.GetNode(Key).Next;
+
 		if (const std::optional<size_t> Field = Table.FindKey(Record, "id_"))
 		{
 			std::string Id = Table.Text(*Field);
+
 			if (Seen.insert(Id).second)
 			{
 				Result.push_back({std::move(Id), Record});

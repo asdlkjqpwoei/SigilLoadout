@@ -9,14 +9,14 @@ static bool IsLive(uint32_t ProcessId, uint64_t Started);
 void FMasteryActivity::Publish(const FPath& CacheDirectory, const FValue& Characters)
 {
 	const std::optional<uint64_t> Started = CreationTime(GetCurrentProcess());
+
 	if (!Started)
 	{
 		throw std::runtime_error("Cannot identify the game session.");
 	}
 
-	FFiles::WriteDocument(CacheDirectory / "native_masteries.yaml", {
-		{"pid", GetCurrentProcessId()}, {"started", *Started}, {"characters", Characters}
-	});
+	FFiles::WriteDocument(CacheDirectory / "native_masteries.yaml",
+		{{"pid", GetCurrentProcessId()}, {"started", *Started}, {"characters", Characters}});
 }
 
 FValue FMasteryActivity::Read(const FPath& CacheDirectory)
@@ -24,6 +24,7 @@ FValue FMasteryActivity::Read(const FPath& CacheDirectory)
 	try
 	{
 		const FPath Path = CacheDirectory / "native_masteries.yaml";
+
 		if (!std::filesystem::is_regular_file(Path))
 		{
 			return FValue::object();
@@ -31,6 +32,7 @@ FValue FMasteryActivity::Read(const FPath& CacheDirectory)
 
 		const FValue Report = FFiles::ReadDocument(Path);
 		const FValue& Characters = Report.at("characters");
+
 		if (Characters.is_object() && IsLive(Report.at("pid").get<uint32_t>(), Report.at("started").get<uint64_t>()))
 		{
 			return Characters;
@@ -46,6 +48,7 @@ FValue FMasteryActivity::Read(const FPath& CacheDirectory)
 static std::optional<uint64_t> CreationTime(HANDLE Process)
 {
 	FILETIME Creation{}, Exit{}, Kernel{}, User{};
+
 	if (!GetProcessTimes(Process, &Creation, &Exit, &Kernel, &User))
 	{
 		return std::nullopt;
@@ -57,6 +60,7 @@ static std::optional<uint64_t> CreationTime(HANDLE Process)
 static bool IsLive(uint32_t ProcessId, uint64_t Started)
 {
 	const HANDLE Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, ProcessId);
+
 	if (!Process)
 	{
 		return false;

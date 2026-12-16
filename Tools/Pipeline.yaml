@@ -1,0 +1,46 @@
+ConfigurePreset: vs2026
+CppStandard: 23
+SourceRoots:
+- src
+ExcludeRoots: []
+VisualStudioEntry: build/vs2026/SigilLoadout.slnx
+Configurations:
+  Debug:
+    BuildPreset: debug
+    TestPreset: debug
+  Release:
+    BuildPreset: release
+    TestPreset: release
+RequiredCTest:
+- StateAndTables
+- ActionTracks
+ExtraTests:
+- Name: Bridge
+  Program: node
+  Arguments:
+  - --test
+  - src/Test/Bridge.test.mjs
+  MinimumVersion: 22.18.0
+Package: CMakeInstall
+StagedSubdirectory: Mods/GBFR.SigilLoadout
+RequiredFiles:
+- SigilLoadout.exe
+- SigilLoadout.Game.dll
+- GBFR.SigilLoadout.dll
+- GBFR.SigilLoadout.deps.json
+- Microsoft.WindowsAppRuntime.Bootstrap.dll
+- Microsoft.Web.WebView2.Core.dll
+- WebView2Loader.dll
+- ModConfig.json
+- ui/index.html
+- assets/sigils.yaml
+- LICENSE
+- LICENSE.miniz
+Name: SigilLoadout
+SchemaVersion: 1
+RequiresDotnet: true
+NativeApp: build/vs2026/run/{config}/SigilLoadout.exe
+IncrementalOutputs:
+- bundle/ui/index.html
+- bundle/assets/sigils.yaml
+- presentation/packages/packages.json

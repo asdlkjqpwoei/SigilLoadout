@@ -26,8 +26,11 @@ static uintptr_t FindNativeStatus(uintptr_t Progression, const FMasteryActivityB
 static uint32_t GetCharacter(uint64_t CharacterPair);
 static bool IsSelected(std::span<const FMasterySkill> Skills, uint32_t Index);
 static bool ReadEffectState(uintptr_t Status, size_t Index, FMasteryEffectState& State);
-static bool ReadNativeState(uintptr_t Progression, const FMasteryActivityBinding& Layout, uint32_t CharacterPairOffset,
-	uint32_t Character, FEffectStates& States);
+static bool ReadNativeState(uintptr_t Progression,
+	const FMasteryActivityBinding& Layout,
+	uint32_t CharacterPairOffset,
+	uint32_t Character,
+	FEffectStates& States);
 static bool ReadOverviewSkills(uintptr_t Overview, std::bitset<MasterySlotLimit>& Active);
 static bool ReadStatusEffects(uintptr_t Status, FEffectStates& States);
 static bool ReadWord(uintptr_t Address, uint32_t& Value);
@@ -54,7 +57,8 @@ void FMasteryRuntime::Configure(FMasterySelections NewSelections)
 	}
 
 	Prepare();
-	const std::shared_ptr<const FMasterySelections> Next = std::make_shared<const FMasterySelections>(std::move(NewSelections));
+	const std::shared_ptr<const FMasterySelections> Next =
+		std::make_shared<const FMasterySelections>(std::move(NewSelections));
 	Reported.store(false, std::memory_order_relaxed);
 	OverviewReported.store(false, std::memory_order_relaxed);
 	Selections.store(Next, std::memory_order_release);
@@ -72,6 +76,7 @@ FValue FMasteryRuntime::ReadNativeMasteries(const FMasteryCatalog& Catalog) cons
 {
 	FValue Characters = FValue::object();
 	uint64_t Progression = 0;
+
 	if (!ProgressionAddress || !gbfr::native::SafeReadUint64(ProgressionAddress, Progression) || !Progression)
 	{
 		return Characters;
@@ -80,12 +85,14 @@ FValue FMasteryRuntime::ReadNativeMasteries(const FMasteryCatalog& Catalog) cons
 	for (const FMasterySkills::value_type& Entry : Catalog.GetSkills())
 	{
 		FEffectStates States;
+
 		if (!ReadNativeState(Progression, ActivityLayout, ActorLayout.CharacterPairOffset, Entry.first, States))
 		{
 			continue;
 		}
 
 		FValue Skills = FValue::array();
+
 		for (const FMasterySkill& Skill : Entry.second)
 		{
 			if (Skill.Effect.IsActive(States))
@@ -100,57 +107,22 @@ FValue FMasteryRuntime::ReadNativeMasteries(const FMasteryCatalog& Catalog) cons
 	return Characters;
 }
 
-void FMasteryRuntime::AppendOverviewSkills(uintptr_t Overview)
-{
-	const std::shared_ptr<const FMasterySelections> Current = Selections.load(std::memory_order_acquire);
-	uint32_t Character = 0;
-	if (!Current || !ReadWord(Overview + OverviewCharacterOffset, Character))
-	{
-		return;
-	}
-
-	const FMasterySelections::const_iterator Selection = Current->find(Character);
-	if (Selection == Current->end())
-	{
-		return;
-	}
-
-	std::bitset<MasterySlotLimit> Active;
-	if (!ReadOverviewSkills(Overview, Active))
-	{
-		return;
-	}
-
-	for (const FMasterySkill& Skill : Selection->second.Skills)
-	{
-		const uint32_t Index = Skill.Index;
-		if (Index < Active.size() && !Active.test(Index))
-		{
-			AppendOverviewSkill(reinterpret_cast<void*>(Overview), Index);
-			Active.set(Index);
-		}
-	}
-
-	if (!OverviewReported.exchange(true, std::memory_order_relaxed))
-	{
-		gbfr::native::Log(std::format("Master Trait Details resolved {} distinct skill slots for {:08X}.",
-			Active.count(), Character));
-	}
-}
-
-size_t FMasteryRuntime::ActivateMissingSkills(void* Status, std::span<const FMasterySkill> Skills,
-	std::vector<FMasterySkill>* Applied) const
+size_t FMasteryRuntime::ActivateMissingSkills(
+	void* Status, std::span<const FMasterySkill> Skills, std::vector<FMasterySkill>* Applied) const
 {
 	FEffectStates States;
+
 	if (Skills.empty() || !ReadStatusEffects(reinterpret_cast<uintptr_t>(Status), States))
 	{
 		return 0;
 	}
 
 	size_t Added = 0;
+
 	for (const FMasterySkill& Skill : Skills)
 	{
 		const FMasteryEffectState* Active = Skill.Effect.FindState(States);
+
 		if (!Active || (Active->Flags & Skill.Effect.Mask))
 		{
 			continue;
@@ -158,10 +130,12 @@ size_t FMasteryRuntime::ActivateMissingSkills(void* Status, std::span<const FMas
 
 		Activate(Status, SkillboardGroup, Skill.Index, 0);
 		const size_t Entry = static_cast<size_t>(Active - States.data());
+
 		if (ReadEffectState(reinterpret_cast<uintptr_t>(Status), Entry, States[Entry]) &&
 			Active->Effect == Skill.Effect.Key && (Active->Flags & Skill.Effect.Mask))
 		{
 			++Added;
+
 			if (Applied && !IsSelected(*Applied, Skill.Index))
 			{
 				Applied->push_back(Skill);
@@ -172,9 +146,52 @@ size_t FMasteryRuntime::ActivateMissingSkills(void* Status, std::span<const FMas
 	return Added;
 }
 
+void FMasteryRuntime::AppendOverviewSkills(uintptr_t Overview)
+{
+	const std::shared_ptr<const FMasterySelections> Current = Selections.load(std::memory_order_acquire);
+	uint32_t Character = 0;
+
+	if (!Current || !ReadWord(Overview + OverviewCharacterOffset, Character))
+	{
+		return;
+	}
+
+	const FMasterySelections::const_iterator Selection = Current->find(Character);
+
+	if (Selection == Current->end())
+	{
+		return;
+	}
+
+	std::bitset<MasterySlotLimit> Active;
+
+	if (!ReadOverviewSkills(Overview, Active))
+	{
+		return;
+	}
+
+	for (const FMasterySkill& Skill : Selection->second.Skills)
+	{
+		const uint32_t Index = Skill.Index;
+
+		if (Index < Active.size() && !Active.test(Index))
+		{
+			AppendOverviewSkill(reinterpret_cast<void*>(Overview), Index);
+			Active.set(Index);
+		}
+	}
+
+	if (!OverviewReported.exchange(true, std::memory_order_relaxed))
+	{
+		gbfr::native::Log(std::format(
+			"Master Trait Details resolved {} distinct skill slots for {:08X}.", Active.count(), Character));
+	}
+}
+
 void FMasteryRuntime::ApplyVariantPhases(void* Status, std::span<const FMasteryTree> Trees) const
 {
 	FEffectStates States;
+
 	if (!ReadStatusEffects(reinterpret_cast<uintptr_t>(Status), States))
 	{
 		return;
@@ -186,6 +203,7 @@ void FMasteryRuntime::ApplyVariantPhases(void* Status, std::span<const FMasteryT
 		{
 			const FMasteryPhase& Phase = Tree.Phases[Stage];
 			const FMasteryEffectState* Active = Phase.Effect.FindState(States);
+
 			if (!Phase.Slot || !Active)
 			{
 				continue;
@@ -193,6 +211,7 @@ void FMasteryRuntime::ApplyVariantPhases(void* Status, std::span<const FMasteryT
 
 			const bool Eligible = Tree.CanActivatePhase(Stage, States);
 			const bool WasActive = (Active->Flags & Phase.Effect.Mask) != 0;
+
 			if (Eligible == WasActive)
 			{
 				continue;
@@ -208,7 +227,9 @@ void FMasteryRuntime::ApplyVariantPhases(void* Status, std::span<const FMasteryT
 			}
 
 			const size_t Entry = static_cast<size_t>(Active - States.data());
-			if (!ReadEffectState(reinterpret_cast<uintptr_t>(Status), Entry, States[Entry]) || Active->Effect != Phase.Effect.Key)
+
+			if (!ReadEffectState(reinterpret_cast<uintptr_t>(Status), Entry, States[Entry]) ||
+				Active->Effect != Phase.Effect.Key)
 			{
 				return;
 			}
@@ -219,6 +240,7 @@ void FMasteryRuntime::ApplyVariantPhases(void* Status, std::span<const FMasteryT
 void FMasteryRuntime::Install()
 {
 	gbfr::native::CodeSectionView View;
+
 	if (!gbfr::native::TryGetCodeSection(View))
 	{
 		throw std::runtime_error("Could not inspect the game's code section for extra masteries.");
@@ -226,18 +248,21 @@ void FMasteryRuntime::Install()
 
 	const uint8_t* Code = reinterpret_cast<const uint8_t*>(gbfr::native::g_image_base + View.rva);
 	const std::optional<FMasteryBinding> Binding = FMasteryBinding::Resolve(std::span(Code, View.size));
+
 	if (!Binding)
 	{
 		throw std::runtime_error("Extra masteries are unavailable for this game layout.");
 	}
 
 	ActorTablesAddress = ResolveGlobalReference(View, Binding->ActorTableReference);
+
 	if (!ActorTablesAddress)
 	{
 		throw std::runtime_error("Could not validate the actor's mastery table reference.");
 	}
 
-	if (const std::optional<FMasteryActivityBinding> Activity = FMasteryActivityBinding::Resolve(std::span(Code, View.size)))
+	if (const std::optional<FMasteryActivityBinding> Activity =
+			FMasteryActivityBinding::Resolve(std::span(Code, View.size)))
 	{
 		ActivityLayout = *Activity;
 		ProgressionAddress = ResolveGlobalReference(View, Activity->Reference);
@@ -248,11 +273,13 @@ void FMasteryRuntime::Install()
 	Activate = reinterpret_cast<FActivateFunction>(Code + Binding->ActivateSlot);
 	Deactivate = reinterpret_cast<FDeactivateFunction>(Code + Binding->DeactivateSlot);
 	ActorPhaseReturn = reinterpret_cast<uintptr_t>(Code + Binding->ActorPhaseCall + 5);
-	ActorPhasesHook = safetyhook::create_mid(const_cast<uint8_t*>(Code + Binding->ActorPhaseCall), &OnActorPhases,
-		safetyhook::MidHook::StartDisabled);
-	ActorReadyHook = safetyhook::create_mid(const_cast<uint8_t*>(Code + Binding->ActorReady), &OnActorReady,
-		safetyhook::MidHook::StartDisabled);
-	if (!ActorPhasesHook || !ActorReadyHook || !ActorPhasesHook.enable().has_value() || !ActorReadyHook.enable().has_value())
+	ActorPhasesHook = safetyhook::create_mid(
+		const_cast<uint8_t*>(Code + Binding->ActorPhaseCall), &OnActorPhases, safetyhook::MidHook::StartDisabled);
+	ActorReadyHook = safetyhook::create_mid(
+		const_cast<uint8_t*>(Code + Binding->ActorReady), &OnActorReady, safetyhook::MidHook::StartDisabled);
+
+	if (!ActorPhasesHook || !ActorReadyHook || !ActorPhasesHook.enable().has_value() ||
+		!ActorReadyHook.enable().has_value())
 	{
 		ActorReadyHook.reset();
 		ActorPhasesHook.reset();
@@ -260,6 +287,7 @@ void FMasteryRuntime::Install()
 	}
 
 	gbfr::native::Log("Actor mastery hooks and the native phase resolver validated.");
+
 	if (ProgressionAddress)
 	{
 		gbfr::native::Log("Read-only native mastery records validated.");
@@ -271,6 +299,7 @@ void FMasteryRuntime::Install()
 void FMasteryRuntime::InstallOverview(std::span<const uint8_t> Code)
 {
 	const std::optional<FMasteryOverviewBinding> Binding = FMasteryOverviewBinding::Resolve(Code);
+
 	if (!Binding)
 	{
 		gbfr::native::Log("Could not validate the read-only Master Trait Details layout.");
@@ -279,10 +308,12 @@ void FMasteryRuntime::InstallOverview(std::span<const uint8_t> Code)
 
 	AppendOverviewSkill = reinterpret_cast<FAppendOverviewSkill>(Code.data() + Binding->AppendSkill);
 	OverviewPhaseViewReturn = reinterpret_cast<uintptr_t>(Code.data() + Binding->PhaseViewReturn);
-	OverviewSkillsHook = safetyhook::create_mid(const_cast<uint8_t*>(Code.data() + Binding->SortSkills), &OnOverviewSkills,
+	OverviewSkillsHook = safetyhook::create_mid(
+		const_cast<uint8_t*>(Code.data() + Binding->SortSkills), &OnOverviewSkills, safetyhook::MidHook::StartDisabled);
+	OverviewPhasesHook = safetyhook::create_mid(const_cast<uint8_t*>(Code.data() + Binding->PhaseCopyReady),
+		&OnOverviewPhases,
 		safetyhook::MidHook::StartDisabled);
-	OverviewPhasesHook = safetyhook::create_mid(const_cast<uint8_t*>(Code.data() + Binding->PhaseCopyReady), &OnOverviewPhases,
-		safetyhook::MidHook::StartDisabled);
+
 	if (!OverviewSkillsHook || !OverviewPhasesHook || !OverviewSkillsHook.enable().has_value() ||
 		!OverviewPhasesHook.enable().has_value())
 	{
@@ -300,6 +331,7 @@ void FMasteryRuntime::ProjectOverviewPhases(const safetyhook::Context& Context) 
 	const std::shared_ptr<const FMasterySelections> Current = Selections.load(std::memory_order_acquire);
 	uint64_t ReturnAddress = 0;
 	uint64_t Overview = 0;
+
 	if (!Current || !gbfr::native::SafeReadUint64(Context.rbp + OverviewReturnStackOffset, ReturnAddress) ||
 		ReturnAddress != OverviewPhaseViewReturn ||
 		!gbfr::native::SafeReadUint64(Context.rbp + OverviewControllerStackOffset, Overview))
@@ -308,12 +340,14 @@ void FMasteryRuntime::ProjectOverviewPhases(const safetyhook::Context& Context) 
 	}
 
 	uint32_t Character = 0;
+
 	if (!ReadWord(Overview + OverviewCharacterOffset, Character))
 	{
 		return;
 	}
 
 	const FMasterySelections::const_iterator Selection = Current->find(Character);
+
 	if (Selection == Current->end())
 	{
 		return;
@@ -321,12 +355,14 @@ void FMasteryRuntime::ProjectOverviewPhases(const safetyhook::Context& Context) 
 
 	const uintptr_t Copy = Context.rdi + OverviewStatusOffset;
 	uint64_t CharacterPair = 0;
+
 	if (!gbfr::native::SafeReadUint64(Copy + ActorLayout.CharacterPairOffset, CharacterPair))
 	{
 		return;
 	}
 
 	const uint32_t Base = static_cast<uint32_t>(CharacterPair);
+
 	if (GetCharacter(CharacterPair) != Character)
 	{
 		return;
@@ -344,13 +380,16 @@ void FMasteryRuntime::ProjectOverviewPhases(const safetyhook::Context& Context) 
 	ResolvePhases(reinterpret_cast<void*>(Context.r12), Status);
 }
 
-bool FMasteryRuntime::RemoveExtraSkills(void* Status, uint32_t Character, std::span<const FMasterySkill> Selected,
+bool FMasteryRuntime::RemoveExtraSkills(void* Status,
+	uint32_t Character,
+	std::span<const FMasterySkill> Selected,
 	std::vector<FMasterySkill>& Applied) const
 {
 	FEffectStates Live;
 	FEffectStates Native;
 	uint64_t Progression = 0;
 	const uintptr_t Address = reinterpret_cast<uintptr_t>(Status);
+
 	if (Applied.empty() || !ReadStatusEffects(Address, Live) || !ProgressionAddress ||
 		!gbfr::native::SafeReadUint64(ProgressionAddress, Progression) ||
 		!ReadNativeState(Progression, ActivityLayout, ActorLayout.CharacterPairOffset, Character, Native))
@@ -360,9 +399,11 @@ bool FMasteryRuntime::RemoveExtraSkills(void* Status, uint32_t Character, std::s
 
 	bool Removed = false;
 	std::vector<FMasterySkill> Remaining;
+
 	for (const FMasterySkill& Skill : Applied)
 	{
 		const FMasteryEffectState* Effect = Skill.Effect.FindState(Live);
+
 		if (!Effect || !(Effect->Flags & Skill.Effect.Mask) || Skill.Effect.IsActive(Native))
 		{
 			continue;
@@ -376,6 +417,7 @@ bool FMasteryRuntime::RemoveExtraSkills(void* Status, uint32_t Character, std::s
 
 		Deactivate(Status, SkillboardGroup, Skill.Index);
 		const size_t Entry = static_cast<size_t>(Effect - Live.data());
+
 		if (ReadEffectState(Address, Entry, Live[Entry]) && Effect->Effect == Skill.Effect.Key &&
 			!(Effect->Flags & Skill.Effect.Mask))
 		{
@@ -396,6 +438,7 @@ bool FMasteryRuntime::Resolve(void* Tables, void* Status, bool ResolveWithoutCha
 	const std::shared_ptr<const FMasterySelections> Current = Selections.load(std::memory_order_acquire);
 	uint64_t CharacterPair = 0;
 	const uintptr_t Address = reinterpret_cast<uintptr_t>(Status);
+
 	if ((!Current && !HasAppliedActors.load(std::memory_order_acquire)) || !Status || !Tables ||
 		!gbfr::native::SafeReadUint64(Address + ActorLayout.CharacterPairOffset, CharacterPair))
 	{
@@ -405,9 +448,11 @@ bool FMasteryRuntime::Resolve(void* Tables, void* Status, bool ResolveWithoutCha
 	const uint32_t Base = static_cast<uint32_t>(CharacterPair);
 	const uint32_t Character = GetCharacter(CharacterPair);
 	const FMasterySelection* Desired = nullptr;
+
 	if (Current)
 	{
 		const FMasterySelections::const_iterator Entry = Current->find(Character);
+
 		if (Entry != Current->end())
 		{
 			Desired = &Entry->second;
@@ -415,6 +460,7 @@ bool FMasteryRuntime::Resolve(void* Tables, void* Status, bool ResolveWithoutCha
 	}
 
 	FAppliedActorMasteries Applied = TakeApplied(Address, Character, InheritApplied);
+
 	if (ResolveWithoutChanges)
 	{
 		// This call site follows the game's own full mastery load for the actor.
@@ -426,14 +472,16 @@ bool FMasteryRuntime::Resolve(void* Tables, void* Status, bool ResolveWithoutCha
 		return false;
 	}
 
-	const std::span<const FMasterySkill> Skills = Desired ? std::span<const FMasterySkill>(Desired->Skills) :
-		std::span<const FMasterySkill>();
+	const std::span<const FMasterySkill> Skills =
+		Desired ? std::span<const FMasterySkill>(Desired->Skills) : std::span<const FMasterySkill>();
 	const bool Removed = RemoveExtraSkills(Status, Character, Skills, Applied.Skills);
 	const size_t Added = ActivateMissingSkills(Status, Skills, &Applied.Skills);
+
 	if (Added || Removed || ResolveWithoutChanges)
 	{
 		// Native and extra skills share these active bits. The game counts each slot once.
 		ResolvePhases(Tables, Status);
+
 		if (Base != Character)
 		{
 			const FMasterySelection& Layout = Desired ? *Desired : Applied.Source->at(Character);
@@ -456,7 +504,9 @@ bool FMasteryRuntime::Resolve(void* Tables, void* Status, bool ResolveWithoutCha
 		try
 		{
 			gbfr::native::Log(std::format("Extra mastery activation for {:08X}: {} new skills from {} selections.",
-				Character, Added, Skills.size()));
+				Character,
+				Added,
+				Skills.size()));
 		}
 		catch (...)
 		{
@@ -469,6 +519,7 @@ bool FMasteryRuntime::Resolve(void* Tables, void* Status, bool ResolveWithoutCha
 void FMasteryRuntime::RememberApplied(FAppliedActorMasteries Applied)
 {
 	std::lock_guard Guard(AppliedLock);
+
 	if (AppliedActors.size() >= TrackedActorLimit)
 	{
 		AppliedActors.erase(AppliedActors.begin());
@@ -481,13 +532,16 @@ void FMasteryRuntime::RememberApplied(FAppliedActorMasteries Applied)
 FAppliedActorMasteries FMasteryRuntime::TakeApplied(uintptr_t Status, uint32_t Character, bool InheritApplied)
 {
 	FAppliedActorMasteries Result{Status, Character, nullptr, {}};
+
 	if (!HasAppliedActors.load(std::memory_order_acquire))
 	{
 		return Result;
 	}
 
 	std::lock_guard Guard(AppliedLock);
-	for (std::vector<FAppliedActorMasteries>::iterator Entry = AppliedActors.begin(); Entry != AppliedActors.end(); ++Entry)
+
+	for (std::vector<FAppliedActorMasteries>::iterator Entry = AppliedActors.begin(); Entry != AppliedActors.end();
+		++Entry)
 	{
 		if (Entry->Status == Status)
 		{
@@ -536,6 +590,7 @@ void FMasteryRuntime::OnActorPhases(safetyhook::Context& Context)
 	try
 	{
 		FMasteryRuntime& Runtime = Get();
+
 		if (Runtime.Resolve(reinterpret_cast<void*>(Context.rcx), reinterpret_cast<void*>(Context.rdx), true, false))
 		{
 			Context.rip = Runtime.ActorPhaseReturn;
@@ -552,21 +607,24 @@ void FMasteryRuntime::OnActorReady(safetyhook::Context& Context)
 	{
 		FMasteryRuntime& Runtime = Get();
 		uint64_t Tables = 0;
+
 		if (gbfr::native::SafeReadUint64(Runtime.ActorTablesAddress, Tables))
 		{
 			gbfr::native::StatusIdentity Actor{};
 			uint64_t Preset = 0;
-			const bool InheritApplied = gbfr::native::SafeReadStatusIdentity(Context.r15, Actor) && Actor.context_mode == 1 &&
+			const bool InheritApplied = gbfr::native::SafeReadStatusIdentity(Context.r15, Actor) &&
+				Actor.context_mode == 1 &&
 				gbfr::native::SafeReadUint64(Context.r15 + Runtime.ActorLayout.ActorPresetOffset, Preset) && !Preset;
-			Runtime.Resolve(reinterpret_cast<void*>(Tables), reinterpret_cast<void*>(Context.r15 + FMasteryBinding::ActorStatusOffset),
-				false, InheritApplied);
+			Runtime.Resolve(reinterpret_cast<void*>(Tables),
+				reinterpret_cast<void*>(Context.r15 + FMasteryBinding::ActorStatusOffset),
+				false,
+				InheritApplied);
 		}
 	}
 	catch (...)
 	{
 	}
 }
-
 
 void FMasteryRuntime::OnOverviewPhases(safetyhook::Context& Context)
 {
@@ -595,6 +653,7 @@ static uintptr_t FindNativeStatus(uintptr_t Progression, const FMasteryActivityB
 	uint64_t Sentinel = 0;
 	uint64_t Buckets = 0;
 	uint32_t Mask = 0;
+
 	if (!gbfr::native::SafeReadUint64(Progression + Layout.SentinelOffset, Sentinel) || !Sentinel ||
 		!gbfr::native::SafeReadUint64(Progression + Layout.BucketsOffset, Buckets) || !Buckets ||
 		!ReadWord(Progression + Layout.MaskOffset, Mask) || Mask > 4095 || (Mask & (Mask + 1)))
@@ -605,6 +664,7 @@ static uintptr_t FindNativeStatus(uintptr_t Progression, const FMasteryActivityB
 	const uintptr_t Bucket = Buckets + NativeStatusBucketSize * (Character & Mask);
 	uint64_t First = 0;
 	uint64_t Node = 0;
+
 	if (!gbfr::native::SafeReadUint64(Bucket, First) || !gbfr::native::SafeReadUint64(Bucket + sizeof(First), Node))
 	{
 		return 0;
@@ -613,6 +673,7 @@ static uintptr_t FindNativeStatus(uintptr_t Progression, const FMasteryActivityB
 	for (size_t Count = 0; Node && Node != Sentinel && Count < NativeStatusNodeLimit; ++Count)
 	{
 		uint32_t Key = 0;
+
 		if (!ReadWord(Node + 0x10, Key))
 		{
 			break;
@@ -656,6 +717,7 @@ static bool ReadEffectState(uintptr_t Status, size_t Index, FMasteryEffectState&
 {
 	const uintptr_t Address = Status + EffectStateOffset + Index * EffectStateStride;
 	uint64_t Word = 0;
+
 	if (!gbfr::native::SafeReadUint64(Address, Word))
 	{
 		return false;
@@ -665,8 +727,11 @@ static bool ReadEffectState(uintptr_t Status, size_t Index, FMasteryEffectState&
 	return true;
 }
 
-static bool ReadNativeState(uintptr_t Progression, const FMasteryActivityBinding& Layout, uint32_t CharacterPairOffset,
-	uint32_t Character, FEffectStates& States)
+static bool ReadNativeState(uintptr_t Progression,
+	const FMasteryActivityBinding& Layout,
+	uint32_t CharacterPairOffset,
+	uint32_t Character,
+	FEffectStates& States)
 {
 	if (!Progression)
 	{
@@ -676,7 +741,8 @@ static bool ReadNativeState(uintptr_t Progression, const FMasteryActivityBinding
 	const uintptr_t Status = FindNativeStatus(Progression, Layout, Character);
 	uint64_t Identity = 0;
 	return Status && gbfr::native::SafeReadUint64(Status + CharacterPairOffset, Identity) &&
-		GetCharacter(Identity) == Character && ReadStatusEffects(Status, States) && FindNativeStatus(Progression, Layout, Character) == Status;
+		GetCharacter(Identity) == Character && ReadStatusEffects(Status, States) &&
+		FindNativeStatus(Progression, Layout, Character) == Status;
 }
 
 static bool ReadOverviewSkills(uintptr_t Overview, std::bitset<MasterySlotLimit>& Active)
@@ -685,9 +751,10 @@ static bool ReadOverviewSkills(uintptr_t Overview, std::bitset<MasterySlotLimit>
 	{
 		uint64_t First = 0;
 		uint64_t Last = 0;
+
 		if (!gbfr::native::SafeReadUint64(Overview + Offset, First) ||
-			!gbfr::native::SafeReadUint64(Overview + Offset + sizeof(First), Last) ||
-			Last < First || (Last - First) % sizeof(uint32_t) || Last - First > MasterySlotLimit * sizeof(uint32_t))
+			!gbfr::native::SafeReadUint64(Overview + Offset + sizeof(First), Last) || Last < First ||
+			(Last - First) % sizeof(uint32_t) || Last - First > MasterySlotLimit * sizeof(uint32_t))
 		{
 			return false;
 		}
@@ -695,6 +762,7 @@ static bool ReadOverviewSkills(uintptr_t Overview, std::bitset<MasterySlotLimit>
 		for (uintptr_t Next = First; Next < Last; Next += sizeof(uint32_t))
 		{
 			uint32_t Slot = 0;
+
 			if (!ReadWord(Next, Slot) || Slot >= Active.size())
 			{
 				return false;
@@ -736,7 +804,9 @@ static bool ReadWord(uintptr_t Address, uint32_t& Value)
 static uintptr_t ResolveGlobalReference(const gbfr::native::CodeSectionView& View, size_t Reference)
 {
 	uintptr_t Target = 0;
-	if (!gbfr::native::DecodeRipTarget(gbfr::native::g_image_base, View.image_size, View.rva + Reference, 3, 7, Target) ||
+
+	if (!gbfr::native::DecodeRipTarget(
+			gbfr::native::g_image_base, View.image_size, View.rva + Reference, 3, 7, Target) ||
 		!gbfr::native::IsInWritableImageSection(Target, sizeof(uintptr_t)))
 	{
 		return 0;

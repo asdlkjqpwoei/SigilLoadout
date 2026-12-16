@@ -8,11 +8,11 @@ static void AppendNumber(FBytes& Output, uint64_t Number, size_t Width);
 static void EncodeString(std::string_view Value, uint8_t OriginalTag, FBytes& Output);
 static std::string JoinFieldPath(std::string_view Path, std::string_view Name);
 
-FMessagePack::FMessagePack(FBytes Bytes)
-	: Bytes(std::move(Bytes))
+FMessagePack::FMessagePack(FBytes Bytes) : Bytes(std::move(Bytes))
 {
 	size_t Position = 0;
 	AddNode(Position, 0);
+
 	if (Position != this->Bytes.size())
 	{
 		throw std::runtime_error("Unexpected trailing bytes in the MessagePack table.");
@@ -29,11 +29,13 @@ std::vector<FMessageField> FMessagePack::Fields(bool IncludeEmpty) const
 std::optional<size_t> FMessagePack::FindKey(size_t Index, std::string_view Name) const
 {
 	const FMessageNode& Map = GetNode(Index);
+
 	if (Map.Type == EMessageType::Map)
 	{
 		for (size_t Key = Index + 1; Key < Map.Next;)
 		{
 			const size_t Field = GetNode(Key).Next;
+
 			if (Text(Key) == Name)
 			{
 				return Field;
@@ -54,6 +56,7 @@ bool FMessagePack::Matches(const FMessagePack& Other) const
 bool FMessagePack::Matches(size_t Index, const FMessagePack& Other, size_t OtherIndex) const
 {
 	const size_t End = GetNode(Index).Next;
+
 	if (End - Index != Other.GetNode(OtherIndex).Next - OtherIndex)
 	{
 		return false;
@@ -63,13 +66,16 @@ bool FMessagePack::Matches(size_t Index, const FMessagePack& Other, size_t Other
 	{
 		const FMessageNode& Left = Nodes[Index];
 		const FMessageNode& Right = Other.Nodes[OtherIndex];
-		if (Left.Type != Right.Type || Left.Next - Index != Right.Next - OtherIndex || Text(Index) != Other.Text(OtherIndex))
+
+		if (Left.Type != Right.Type || Left.Next - Index != Right.Next - OtherIndex ||
+			Text(Index) != Other.Text(OtherIndex))
 		{
 			return false;
 		}
 
-		if (Left.Type == EMessageType::Float && (Left.Length != Right.Length ||
-			ReadNumber(Left.Payload, Left.Length) != Other.ReadNumber(Right.Payload, Right.Length)))
+		if (Left.Type == EMessageType::Float &&
+			(Left.Length != Right.Length ||
+				ReadNumber(Left.Payload, Left.Length) != Other.ReadNumber(Right.Payload, Right.Length)))
 		{
 			return false;
 		}
@@ -84,9 +90,11 @@ FBytes FMessagePack::ReplaceScalars(const std::map<size_t, std::string>& Replace
 	FBytes Result;
 	Result.reserve(Bytes.size());
 	size_t Position = 0;
+
 	for (const std::pair<const size_t, std::string>& Replacement : Replacements)
 	{
 		const FMessageNode& Node = GetNode(Replacement.first);
+
 		if (Node.Start < Position)
 		{
 			throw std::runtime_error("MessagePack edits overlap.");
@@ -114,6 +122,7 @@ std::string FMessagePack::Text(size_t Index) const
 		static constexpr char Hex[] = "0123456789abcdef";
 		std::string Result = "0x";
 		Result.reserve(Node.Length * 2 + 4);
+
 		if (Node.Type == EMessageType::Extension)
 		{
 			Result.push_back(Hex[Node.Tag >> 4]);
@@ -135,7 +144,9 @@ std::string FMessagePack::Text(size_t Index) const
 	case EMessageType::Float:
 	{
 		const uint64_t Bits = ReadNumber(Node.Payload, Node.Length);
-		const double Number = Node.Length == 4 ? std::bit_cast<float>(static_cast<uint32_t>(Bits)) : std::bit_cast<double>(Bits);
+		const double Number =
+			Node.Length == 4 ? std::bit_cast<float>(static_cast<uint32_t>(Bits)) : std::bit_cast<double>(Bits);
+
 		if (std::isnan(Number))
 		{
 			return "NaN";
@@ -178,9 +189,11 @@ std::string FMessagePack::Text(size_t Index) const
 	throw std::runtime_error("Unsupported MessagePack field type.");
 }
 
-void FMessagePack::AddFields(size_t Index, std::string Path, bool IncludeEmpty, std::vector<FMessageField>& Output) const
+void FMessagePack::AddFields(
+	size_t Index, std::string Path, bool IncludeEmpty, std::vector<FMessageField>& Output) const
 {
 	const FMessageNode& Node = GetNode(Index);
+
 	if (Node.Type != EMessageType::Array && Node.Type != EMessageType::Map)
 	{
 		Output.push_back({std::move(Path), Index});
@@ -195,13 +208,16 @@ void FMessagePack::AddFields(size_t Index, std::string Path, bool IncludeEmpty, 
 
 	std::map<std::string, size_t, std::less<>> Seen;
 	size_t Element = 0;
+
 	for (size_t Child = Index + 1; Child < Node.Next; Child = GetNode(Child).Next)
 	{
 		std::string Key;
+
 		if (Node.Type == EMessageType::Map)
 		{
 			Key = Text(Child);
 			const size_t Count = Seen[Key]++;
+
 			if (Count != 0)
 			{
 				Key += '#' + std::to_string(Count);
@@ -230,6 +246,7 @@ void FMessagePack::AddNode(size_t& Position, unsigned Depth)
 	EMessageType Type = EMessageType::Nil;
 	size_t Length = 0;
 	size_t LengthWidth = 0;
+
 	if (Tag < 0x80)
 	{
 		Type = EMessageType::Unsigned;
@@ -310,6 +327,7 @@ void FMessagePack::AddNode(size_t& Position, unsigned Depth)
 	if (LengthWidth != 0)
 	{
 		Length = static_cast<size_t>(ReadNumber(Position, LengthWidth));
+
 		if (Type == EMessageType::Extension)
 		{
 			++Length;
@@ -320,9 +338,11 @@ void FMessagePack::AddNode(size_t& Position, unsigned Depth)
 
 	const size_t Index = Nodes.size();
 	Nodes.push_back({Type, Tag, Start, Position, Length, 0, 0});
+
 	if (Type == EMessageType::Array || Type == EMessageType::Map)
 	{
 		const size_t Count = Length * (Type == EMessageType::Map ? 2 : 1);
+
 		if (Count > Bytes.size() - Position)
 		{
 			throw std::runtime_error("A MessagePack collection exceeds the table length.");
@@ -350,9 +370,11 @@ void FMessagePack::AddNode(size_t& Position, unsigned Depth)
 void FMessagePack::EncodeScalar(size_t Index, std::string_view Value, FBytes& Output) const
 {
 	const FMessageNode& Node = GetNode(Index);
+
 	if (Node.Type == EMessageType::Array)
 	{
 		const FValue Items = FValue::parse(Value);
+
 		if (!Items.is_array() || Items.size() > UINT32_MAX)
 		{
 			throw std::runtime_error("An action array must contain a list of strings.");
@@ -374,12 +396,15 @@ void FMessagePack::EncodeScalar(size_t Index, std::string_view Value, FBytes& Ou
 		}
 
 		size_t Child = Index + 1;
+
 		for (const FValue& Item : Items)
 		{
 			uint8_t Tag = 0xa0;
+
 			if (Child < Node.Next)
 			{
 				const FMessageNode& Previous = GetNode(Child);
+
 				if (Previous.Type == EMessageType::String)
 				{
 					Tag = Previous.Tag;
@@ -397,8 +422,10 @@ void FMessagePack::EncodeScalar(size_t Index, std::string_view Value, FBytes& Ou
 	if (Node.Type == EMessageType::Boolean)
 	{
 		const size_t First = Value.find_first_not_of(" \t\r\n");
-		const std::string_view Clean = First == std::string_view::npos ? std::string_view()
+		const std::string_view Clean = First == std::string_view::npos
+			? std::string_view()
 			: Value.substr(First, Value.find_last_not_of(" \t\r\n") - First + 1);
+
 		if (Clean != "true" && Clean != "false")
 		{
 			throw std::runtime_error("A boolean field must be true or false.");
@@ -424,6 +451,7 @@ uint64_t FMessagePack::ReadNumber(size_t Position, size_t Width) const
 	}
 
 	uint64_t Result = 0;
+
 	for (size_t Offset = 0; Offset < Width; ++Offset)
 	{
 		Result = (Result << 8) | Bytes[Position + Offset];
@@ -474,6 +502,7 @@ static void EncodeString(std::string_view Value, uint8_t OriginalTag, FBytes& Ou
 static std::string JoinFieldPath(std::string_view Path, std::string_view Name)
 {
 	std::string Result(Path);
+
 	if (!Path.empty())
 	{
 		Result += '.';

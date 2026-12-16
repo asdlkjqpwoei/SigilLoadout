@@ -6,14 +6,20 @@
 
 struct FFlagColumn
 {
-	const char* Attribute;
-	const char* Key;
+		const char* Attribute;
+		const char* Key;
 };
 
 static constexpr std::array<std::string_view, 4> TrackKinds{"flags", "attack", "effect", "speed"};
 static constexpr std::array<FFlagColumn, 8> FlagColumns{{
-	{"LayerFlag", "layerFlag"}, {"StartTime", "startTime"}, {"EndTime", "endTime"}, {"Config", "config"},
-	{"Flag0", "flag0"}, {"Flag1", "flag1"}, {"SysFlag", "sysFlag"}, {"FreeArg", "freeArg"},
+	{"LayerFlag", "layerFlag"},
+	{"StartTime", "startTime"},
+	{"EndTime", "endTime"},
+	{"Config", "config"},
+	{"Flag0", "flag0"},
+	{"Flag1", "flag1"},
+	{"SysFlag", "sysFlag"},
+	{"FreeArg", "freeArg"},
 }};
 
 static void AddAttribute(FBxmNode& Node, const std::string& Attribute, std::string Value);
@@ -53,6 +59,7 @@ std::optional<FActionTrackId> FActionTrackId::FromFilename(std::string_view Char
 	Name.remove_suffix(4);
 	const size_t Separator = Name.find('_');
 	const size_t KindStart = Name.find("_seq_edit_");
+
 	if (Separator == std::string_view::npos || KindStart == std::string_view::npos || KindStart <= Separator)
 	{
 		return {};
@@ -61,6 +68,7 @@ std::optional<FActionTrackId> FActionTrackId::FromFilename(std::string_view Char
 	const std::string_view Motion = Name.substr(0, Separator);
 	const std::string_view Sub = Name.substr(Separator + 1, KindStart - Separator - 1);
 	const std::string_view Kind = Name.substr(KindStart + std::string_view("_seq_edit_").size());
+
 	if (!IsMotion(Motion) || !IsSubTrack(Sub) || KindOrder(Kind) < 0)
 	{
 		return {};
@@ -88,8 +96,10 @@ std::string FActionTrackId::BaseName(std::string_view Character) const
 FActionTrackEdit FActionTrackEdit::Read(const FValue& Value)
 {
 	const FActionTrackId Id = FActionTrackId::Parse(Value.at("motion").get_ref<const std::string&>(),
-		Value.at("sub").get_ref<const std::string&>(), Value.at("kind").get_ref<const std::string&>());
+		Value.at("sub").get_ref<const std::string&>(),
+		Value.at("kind").get_ref<const std::string&>());
 	FValue Marks = Value.value("rows", FValue());
+
 	if (!Marks.is_null() && !Marks.is_array())
 	{
 		throw std::runtime_error("Invalid animation row marks.");
@@ -100,7 +110,9 @@ FActionTrackEdit FActionTrackEdit::Read(const FValue& Value)
 
 FValue FActionTrackEdit::Write() const
 {
-	FValue Data = {{"char", Character}, {"motion", Track.Motion}, {"sub", Track.Sub}, {"kind", Track.Kind}, {"xml", Xml}};
+	FValue Data = {
+		{"char", Character}, {"motion", Track.Motion}, {"sub", Track.Sub}, {"kind", Track.Kind}, {"xml", Xml}};
+
 	if (!Marks.empty())
 	{
 		Data["rows"] = Marks;
@@ -114,10 +126,12 @@ FBxmNode FActionTrackData::Build(const FActionTrackId& Track, const FValue& Tabl
 	std::string Tag = Track.Kind + "Track";
 	Tag.front() = static_cast<char>(Tag.front() - 'a' + 'A');
 	FBxmNode Body{std::move(Tag), {}, {{"SeqNum", std::to_string(Rows.size())}}, {}};
+
 	for (const FValue& Row : Rows)
 	{
 		FBxmNode Sequence{"Seq", {}, {}, {}};
 		const FValue& Values = Row.at("values");
+
 		if (!Values.is_object() && !Values.is_null())
 		{
 			throw std::runtime_error("Expected an object of track values.");
@@ -127,12 +141,15 @@ FBxmNode FActionTrackData::Build(const FActionTrackId& Track, const FValue& Tabl
 		{
 			for (const FFlagColumn& Column : FlagColumns)
 			{
-				AddAttribute(Sequence, Column.Attribute, Values.is_null() ? std::string() : Values.value(Column.Key, std::string()));
+				AddAttribute(Sequence,
+					Column.Attribute,
+					Values.is_null() ? std::string() : Values.value(Column.Key, std::string()));
 			}
 		}
 		else
 		{
 			AddColumns(Sequence, Table.at("columns"), Values);
+
 			for (const FValue& Child : Row.value("children", FValue()))
 			{
 				FBxmNode Element{Child.at("tag").get<std::string>(), {}, {}, {}};
@@ -151,12 +168,14 @@ FBxmNode FActionTrackData::Build(const FActionTrackId& Track, const FValue& Tabl
 FValue FActionTrackData::Flags(const FBxmNode& Source)
 {
 	const FBxmNode& Track = ReadTrack(Source);
+
 	if (Track.Name != "FlagsTrack")
 	{
 		throw std::runtime_error("Expected a FlagsTrack element.");
 	}
 
 	FValue Rows = FValue::array();
+
 	for (const FBxmNode& Child : Track.Children)
 	{
 		if (Child.Name != "Seq")
@@ -165,6 +184,7 @@ FValue FActionTrackData::Flags(const FBxmNode& Source)
 		}
 
 		FValue Values = FValue::object();
+
 		for (const FFlagColumn& Column : FlagColumns)
 		{
 			Values[Column.Key] = Child.Attribute(Column.Attribute);
@@ -180,6 +200,7 @@ FValue FActionTrackData::Table(const FBxmNode& Source, std::string_view Sub)
 {
 	const FBxmNode& Track = ReadTrack(Source);
 	std::string Kind = Track.Name.substr(0, Track.Name.size() - 5);
+
 	if (!Kind.empty() && Kind.front() >= 'A' && Kind.front() <= 'Z')
 	{
 		Kind.front() = static_cast<char>(Kind.front() - 'A' + 'a');
@@ -193,17 +214,22 @@ FValue FActionTrackData::Table(const FBxmNode& Source, std::string_view Sub)
 	FValue Columns;
 	FValue ChildColumns;
 	FValue Rows = FValue::array();
+
 	for (const FBxmNode& Row : Track.Children)
 	{
 		Rows.push_back(ReadRow(Row, Columns, ChildColumns));
 	}
 
-	return {{"sub", Sub}, {"kind", std::move(Kind)}, {"seqNum", Track.Attribute("SeqNum")},
-		{"columns", std::move(Columns)}, {"childColumns", std::move(ChildColumns)}, {"rows", std::move(Rows)}};
+	return {{"sub", Sub},
+		{"kind", std::move(Kind)},
+		{"seqNum", Track.Attribute("SeqNum")},
+		{"columns", std::move(Columns)},
+		{"childColumns", std::move(ChildColumns)},
+		{"rows", std::move(Rows)}};
 }
 
-FActionTrackEdit FActionTrackData::Edit(std::string_view Character, const FActionTrackId& Track, const FValue& Table,
-	const FValue& Rows)
+FActionTrackEdit FActionTrackData::Edit(
+	std::string_view Character, const FActionTrackId& Track, const FValue& Table, const FValue& Rows)
 {
 	if (!Rows.is_array() && !Rows.is_null())
 	{
@@ -212,11 +238,13 @@ FActionTrackEdit FActionTrackData::Edit(std::string_view Character, const FActio
 
 	FValue Present = FValue::array();
 	FValue Marks = FValue::array();
+
 	for (const FValue& Row : Rows)
 	{
 		const FValue Orig = Row.value("orig", FValue());
 		const bool Removed = Row.value("removed", false);
 		FValue Mark = {{"orig", Orig.is_null() ? -1 : Orig.get<int64_t>()}, {"removed", Removed}};
+
 		if (Removed)
 		{
 			Mark[Track.Kind == "flags" ? "flag" : "track"] = Row;
@@ -236,6 +264,7 @@ FActionTrackEdit FActionTrackData::Edit(std::string_view Character, const FActio
 FValue FActionTrackData::RestoreRows(FValue Current, const FValue& Original, const FValue& Marks, bool Flags)
 {
 	size_t Present = 0;
+
 	for (const FValue& Mark : Marks)
 	{
 		if (!Mark.value("removed", false))
@@ -245,6 +274,7 @@ FValue FActionTrackData::RestoreRows(FValue Current, const FValue& Original, con
 	}
 
 	const char* Key = Flags ? "flag" : "track";
+
 	if (Present != Current.size() || Marks.empty())
 	{
 		for (size_t Index = 0; Index < Current.size(); ++Index)
@@ -255,6 +285,7 @@ FValue FActionTrackData::RestoreRows(FValue Current, const FValue& Original, con
 		for (const FValue& Mark : Marks)
 		{
 			const int64_t Index = Mark.value("orig", int64_t(0));
+
 			if (Mark.value("removed", false) && Index >= 0 && static_cast<size_t>(Index) < Original.size())
 			{
 				Current.push_back(MarkedRow(Mark, Original, Key));
@@ -266,6 +297,7 @@ FValue FActionTrackData::RestoreRows(FValue Current, const FValue& Original, con
 
 	FValue Restored = FValue::array();
 	size_t Index = 0;
+
 	for (const FValue& Mark : Marks)
 	{
 		if (Mark.value("removed", false))
@@ -286,10 +318,12 @@ FValue FActionTrackData::RestoreRows(FValue Current, const FValue& Original, con
 static void AddAttribute(FBxmNode& Node, const std::string& Attribute, std::string Value)
 {
 	const bool Time = Attribute == "StartTime" || Attribute == "EndTime";
+
 	if (Time)
 	{
 		const std::string_view Trimmed = Trim(Value);
 		std::string_view Number = Trimmed;
+
 		if (Number.starts_with('+'))
 		{
 			Number.remove_prefix(1);
@@ -302,6 +336,7 @@ static void AddAttribute(FBxmNode& Node, const std::string& Attribute, std::stri
 
 		double Parsed;
 		const std::from_chars_result Result = std::from_chars(Number.data(), Number.data() + Number.size(), Parsed);
+
 		if (Result.ec != std::errc() || Result.ptr != Number.data() + Number.size())
 		{
 			throw std::runtime_error("Invalid animation time in " + Attribute + ": " + Value);
@@ -328,6 +363,7 @@ static void AddColumns(FBxmNode& Node, const FValue& Columns, const FValue& Valu
 	{
 		const std::string& Attribute = Column.get_ref<const std::string&>();
 		const std::string Value = Values.value(Attribute, std::string());
+
 		if (!Value.empty())
 		{
 			AddAttribute(Node, Attribute, Value);
@@ -339,6 +375,7 @@ static void ApplyMark(FValue& Row, int64_t Original, bool Removed)
 {
 	Row.erase("orig");
 	Row.erase("removed");
+
 	if (Original >= 0)
 	{
 		Row["orig"] = Original;
@@ -379,6 +416,7 @@ static FValue MarkedRow(const FValue& Mark, const FValue& Original, const char* 
 {
 	const int64_t Index = Mark.value("orig", int64_t(0));
 	FValue Row = Mark.value(Key, FValue());
+
 	if (Row.is_null() && Index >= 0 && static_cast<size_t>(Index) < Original.size())
 	{
 		Row = Original[static_cast<size_t>(Index)];
@@ -396,9 +434,11 @@ static FValue MarkedRow(const FValue& Mark, const FValue& Original, const char* 
 static FValue ReadAttributes(const FBxmNode& Node, FValue& Columns)
 {
 	FValue Values = FValue::object();
+
 	for (const FBxmAttribute& Attribute : Node.Attributes)
 	{
 		Values[Attribute.Name] = Attribute.Value;
+
 		if (std::find(Columns.begin(), Columns.end(), FValue(Attribute.Name)) == Columns.end())
 		{
 			Columns.push_back(Attribute.Name);
@@ -416,6 +456,7 @@ static FValue ReadRow(const FBxmNode& Node, FValue& Columns, FValue& ChildColumn
 	}
 
 	FValue Children;
+
 	for (const FBxmNode& Child : Node.Children)
 	{
 		Children.push_back({{"tag", Child.Name}, {"values", ReadAttributes(Child, ChildColumns)}});
@@ -437,7 +478,8 @@ static const FBxmNode& ReadTrack(const FBxmNode& Source)
 static std::string_view Trim(std::string_view Value)
 {
 	const size_t First = Value.find_first_not_of(" \t\r\n");
-	return First == std::string_view::npos ? std::string_view() : Value.substr(First, Value.find_last_not_of(" \t\r\n") - First + 1);
+	return First == std::string_view::npos ? std::string_view()
+										   : Value.substr(First, Value.find_last_not_of(" \t\r\n") - First + 1);
 }
 
 static void ValidateName(std::string_view Name)

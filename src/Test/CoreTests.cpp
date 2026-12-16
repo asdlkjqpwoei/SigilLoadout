@@ -15,8 +15,7 @@
 #include <lz4.h>
 #include <xxhash.h>
 
-template<typename T>
-static void StoreArchiveScalar(FBytes& Bytes, size_t Offset, T Value);
+template <typename T> static void StoreArchiveScalar(FBytes& Bytes, size_t Offset, T Value);
 
 static void TestArchiveRanges(const FPath& Directory);
 static void TestDocument(const FPath& Directory);
@@ -30,7 +29,8 @@ static void TestMasteryActivity(const FPath& Directory);
 static void TestMasteryStages();
 static void TestMessagePackEdits();
 static void TestMotionScaling();
-static void TestNativeMasteryDescription(const FArchive& Archive, const FPath& Assets, const std::string& Tree, size_t Index);
+static void TestNativeMasteryDescription(
+	const FArchive& Archive, const FPath& Assets, const std::string& Tree, size_t Index);
 static void TestNativeMasteryRequirements(const FArchive& Archive, const FValue& Rules);
 static void TestRestrictedTableImport();
 static void TestStartup(const FPath& Directory);
@@ -54,6 +54,7 @@ int RunCoreTests(int Count, wchar_t** Arguments)
 		TestMotionScaling();
 		TestRestrictedTableImport();
 		TestStartup(Scratch / "startup");
+
 		if (Count >= 3)
 		{
 			TestInstalledTables(Arguments[1], Arguments[2]);
@@ -77,8 +78,7 @@ int RunCoreTests(int Count, wchar_t** Arguments)
 	}
 }
 
-template<typename T>
-static void StoreArchiveScalar(FBytes& Bytes, size_t Offset, T Value)
+template <typename T> static void StoreArchiveScalar(FBytes& Bytes, size_t Offset, T Value)
 {
 	std::memcpy(Bytes.data() + Offset, &Value, sizeof(Value));
 }
@@ -97,11 +97,14 @@ static void TestArchiveRanges(const FPath& Directory)
 	{
 		const FPath Location = Directory / (Compressed ? "compressed" : "stored");
 		FBytes Payload = Chunk;
+
 		if (Compressed)
 		{
 			Payload.resize(static_cast<size_t>(LZ4_compressBound(ChunkSize)));
 			const int Size = LZ4_compress_default(reinterpret_cast<const char*>(Chunk.data()),
-				reinterpret_cast<char*>(Payload.data()), ChunkSize, static_cast<int>(Payload.size()));
+				reinterpret_cast<char*>(Payload.data()),
+				ChunkSize,
+				static_cast<int>(Payload.size()));
 			Require(Size > 0 && Size < ChunkSize, "The test archive was not compressed.");
 			Payload.resize(static_cast<size_t>(Size));
 		}
@@ -132,7 +135,8 @@ static void TestArchiveRanges(const FPath& Directory)
 		Volume.insert(Volume.end(), Payload.begin(), Payload.end());
 		FFiles::WriteBytes(Location / "data.0", Volume);
 		const FArchive Archive(Location);
-		Require(Archive.Contains("SYSTEM\\TABLE\\RANGE.TBL"), "The archive existence check did not normalize the name.");
+		Require(
+			Archive.Contains("SYSTEM\\TABLE\\RANGE.TBL"), "The archive existence check did not normalize the name.");
 		Require(!Archive.Contains("system/table/missing.tbl"), "The archive index reported a missing entry.");
 		Require(Archive.Read(Entry) == Expected, "The archive returned bytes outside the requested entry.");
 
@@ -145,7 +149,9 @@ static void TestArchiveRanges(const FPath& Directory)
 			Chunk[EntryOffset] = Changed.front();
 			FBytes Replacement(static_cast<size_t>(LZ4_compressBound(ChunkSize)));
 			const int Size = LZ4_compress_default(reinterpret_cast<const char*>(Chunk.data()),
-				reinterpret_cast<char*>(Replacement.data()), ChunkSize, static_cast<int>(Replacement.size()));
+				reinterpret_cast<char*>(Replacement.data()),
+				ChunkSize,
+				static_cast<int>(Replacement.size()));
 			Require(Size == static_cast<int>(Payload.size()), "The replacement volume has a different size.");
 			std::copy_n(Replacement.begin(), Size, Volume.begin() + DiskOffset);
 			FFiles::WriteBytes(Path, Volume);
@@ -172,11 +178,9 @@ static void TestArchiveRanges(const FPath& Directory)
 static void TestDocument(const FPath& Directory)
 {
 	const FState State(Directory);
-	const FValue Workspace = {
-		{"lang", "zh"},
+	const FValue Workspace = {{"lang", "zh"},
 		{"slots", FValue::array()},
-		{"sample", {"00888888", "true", "00000001", "\xe4\xb8\xad", "\xf0\x9f\x98\x80", false, nullptr, 5.25, 2.0}}
-	};
+		{"sample", {"00888888", "true", "00000001", "\xe4\xb8\xad", "\xf0\x9f\x98\x80", false, nullptr, 5.25, 2.0}}};
 	WriteJsonFixture(Directory / "loadout.json", Workspace);
 	const FValue Local = State.Read(EStateFile::Loadout);
 	Require(Local == Workspace, "The local JSON file could not be read.");
@@ -188,6 +192,7 @@ static void TestDocument(const FPath& Directory)
 	const std::string_view Text(reinterpret_cast<const char*>(Data.data()), Data.size());
 	Require(Text.front() != '{' && Text.find("\r\n  - ") != std::string_view::npos,
 		"The saved document does not use block maps and sequences.");
+
 	for (size_t Index = 0; Index < Data.size(); ++Index)
 	{
 		Require(Data[Index] < 128, "YAML text is not ASCII.");
@@ -208,11 +213,17 @@ static void TestEditorMigration(const FPath& Directory)
 	const FTableSchema& Schema = FTableSchema::ForEditor(Editor);
 	const uint64_t Key = 0x00000002ABCDEF12;
 	const FValue Edits = FValue::array({{{"key", "ABCDEF12"}, {"level", 2}, {"values", {5.5, nullptr}}}});
-	const FValue Delta = {{"rowCount", 1}, {"changes", FValue::array({
-		{{"row", 0}, {"key", Key}, {"words", {{0, 0, std::bit_cast<uint32_t>(5.0f)}, {4, 0, std::bit_cast<uint32_t>(7.0f)}, {44, 0, 1}}}},
-	})}};
+	const FValue Delta = {{"rowCount", 1},
+		{"changes",
+			FValue::array({
+				{{"row", 0},
+					{"key", Key},
+					{"words",
+						{{0, 0, std::bit_cast<uint32_t>(5.0f)}, {4, 0, std::bit_cast<uint32_t>(7.0f)}, {44, 0, 1}}}},
+			})}};
 	const FValue Workspace = {
-		{"version", 3}, {"edits", {{"sigiledits", Edits}}},
+		{"version", 3},
+		{"edits", {{"sigiledits", Edits}}},
 		{"tables", {{Schema.Name, Delta}, {"skillboard_unlock.tbl", {{"changes", FValue::array()}}}}},
 	};
 	const FPath Source = State.Path(EStateFile::LegacyImports);
@@ -250,7 +261,8 @@ static void TestEditorMigration(const FPath& Directory)
 	State.Write(Editor, Migrated);
 	State.Write(EStateFile::Skillboard, FState::Default(EStateFile::Skillboard));
 	Require(Commands.Execute("editservice.LoadEdits", FValue::array()) == Migrated.at("edits") &&
-		!std::filesystem::exists(Source), "Retrying migration overwrote the migrated document or left the source behind.");
+			!std::filesystem::exists(Source),
+		"Retrying migration overwrote the migrated document or left the source behind.");
 }
 
 static void TestFieldMerge()
@@ -334,22 +346,27 @@ static void TestInstalledMasteries(const FPath& Game, const FPath& Assets)
 	FValue Selection = FValue::object();
 	size_t Checked = 0;
 	size_t Phases = 0;
+
 	for (const FValue& Character : Masteries)
 	{
 		const std::string Owner = Roster.at(Character.at("id").get<std::string>()).at("hash").get<std::string>();
 		const uint32_t GameId = FState::ParseHash(Owner);
 		FValue Rows = FValue::array();
+
 		for (const FValue& Type : Character.at("types"))
 		{
 			uint32_t Tree = 0;
 			size_t Stage = 0;
+
 			for (const FValue& Phase : Type.at("rows"))
 			{
 				const std::string Key = Phase.at("hash").get<std::string>();
 				const std::optional<FMasterySlot> Slot = Layout.Find(GameId, FState::ParseHash(Key));
 				Require(Slot && Slot->Phase && Slot->Index % 100 == Stage, "A phase maps to the wrong native slot.");
-				const uint32_t ExpectedGroup = FState::ParseHash(Rules.at(Stage).at("group").get_ref<const std::string&>());
-				Require(Slot->Group == ExpectedGroup && (!Stage || Slot->Tree == Tree), "Phase progression crosses a tree or rank.");
+				const uint32_t ExpectedGroup =
+					FState::ParseHash(Rules.at(Stage).at("group").get_ref<const std::string&>());
+				Require(Slot->Group == ExpectedGroup && (!Stage || Slot->Tree == Tree),
+					"Phase progression crosses a tree or rank.");
 				Tree = Slot->Tree;
 				++Stage;
 				Rows.push_back(Key);
@@ -358,19 +375,23 @@ static void TestInstalledMasteries(const FPath& Game, const FPath& Assets)
 			}
 
 			size_t Description = Type.at("rows").size();
+
 			for (const FValue& Tier : Type.at("skills"))
 			{
 				const std::string& TierKey = Tier.at("key").get_ref<const std::string&>();
 				const uint32_t Group = FState::ParseHash(std::string_view(TierKey).substr(TierKey.size() - 8));
+
 				for (const FValue& Skill : Tier.at("rows"))
 				{
 					const std::string Key = Skill.at("hash").get<std::string>();
 					const std::optional<FMasterySlot> Slot = Layout.Find(GameId, FState::ParseHash(Key));
 					Require(Slot && !Slot->Phase && Slot->Tree == Tree && Slot->Group == Group,
 						"A skill maps to the wrong tree or rank.");
+
 					if (Key == "5458F3EA")
 					{
-						TestNativeMasteryDescription(Archive, Assets, Type.at("hash").get_ref<const std::string&>(), Description);
+						TestNativeMasteryDescription(
+							Archive, Assets, Type.at("hash").get_ref<const std::string&>(), Description);
 					}
 
 					Rows.push_back(Key);
@@ -391,7 +412,8 @@ static void TestInstalledMasteries(const FPath& Game, const FPath& Assets)
 	Require(Resolved.at(Gran).Trees.size() == 3, "The captain's trees did not remain independent.");
 	const std::string GranKey = FState::PrintHash(Gran);
 	const FValue& GranFirstPhase = Masteries.front().at("types").front().at("rows").front().at("hash");
-	Require(Layout.Select({{GranKey, FValue::array({GranFirstPhase})}}).empty(), "A direct phase selection bypassed the requirements.");
+	Require(Layout.Select({{GranKey, FValue::array({GranFirstPhase})}}).empty(),
+		"A direct phase selection bypassed the requirements.");
 	FBytes Binary = FFiles::ReadBytes(Game / "granblue_fantasy_relink.exe", 256u << 20);
 	const std::optional<FMasteryBinding> Binding = FMasteryBinding::Resolve(Binary);
 	Require(Binding.has_value(), "The native mastery routines could not be located in the installed game.");
@@ -411,16 +433,19 @@ static void TestInstalledMasteries(const FPath& Game, const FPath& Assets)
 	Require(!FMasteryBinding::Resolve(Binary), "Changed native mastery code was accepted.");
 	Binary[NativeActivity->Reference] ^= 1u;
 	Require(!FMasteryActivityBinding::Resolve(Binary), "A changed activity reference was accepted.");
-	std::cout << Checked << " mastery rows including " << Phases << " phase effects resolve to native activation slots.\n";
+	std::cout << Checked << " mastery rows including " << Phases
+			  << " phase effects resolve to native activation slots.\n";
 }
 
 static void TestInstalledTables(const FPath& Game, const FPath& Custom)
 {
 	const FArchive Archive(Game);
 	size_t Count = 0;
+
 	for (const FTableSchema& Schema : FTableSchema::Supported())
 	{
 		const FPath Source = Custom / Schema.Name;
+
 		if (!std::filesystem::is_regular_file(Source))
 		{
 			continue;
@@ -429,6 +454,7 @@ static void TestInstalledTables(const FPath& Game, const FPath& Custom)
 		const FTable Modified(Schema.Type, FFiles::ReadBytes(Source));
 		const FTable Stock(Schema.Type, Archive.Read(Schema.ArchivePath()));
 		FTableEditKeys Keys;
+
 		for (size_t Row = 0; Row < Stock.GetRows(); ++Row)
 		{
 			Keys.insert(static_cast<uint32_t>(Stock.RowKey(Row)));
@@ -437,11 +463,13 @@ static void TestInstalledTables(const FPath& Game, const FPath& Custom)
 		const FValue Delta = FTableEdit::FilterImport(Schema, Stock.Diff(Modified), Keys);
 		FTable Effective = Stock;
 		Effective.ApplyEdits(FTableEdit::Parse(FTableEdit::ExtractImported(Schema, Delta), Schema.Editor));
+
 		for (size_t Row = 0; Row < Stock.GetRows(); ++Row)
 		{
 			for (size_t Offset = 0; Offset < Schema.RowSize; Offset += sizeof(uint32_t))
 			{
-				const uint32_t Expected = Schema.IsValueField(Offset) ? Modified.ReadWord(Row, Offset) : Stock.ReadWord(Row, Offset);
+				const uint32_t Expected =
+					Schema.IsValueField(Offset) ? Modified.ReadWord(Row, Offset) : Stock.ReadWord(Row, Offset);
 				Require(Effective.ReadWord(Row, Offset) == Expected, "The editor path changed the wrong table field.");
 			}
 		}
@@ -468,7 +496,8 @@ static void TestLiveValueChanges()
 	Next.WriteWord(1, 36, Stock.ReadWord(1, 36));
 	const std::vector<FTableEdit> Changes = Next.ChangedValuesFrom(First);
 	Require(Changes.size() == 1 && Changes.front().Key == 0xABCDEF13 && Changes.front().Mask == 2 &&
-		Changes.front().Values[1] == 0.0f, "A live edit rewrote a settled value or lost a restored value.");
+			Changes.front().Values[1] == 0.0f,
+		"A live edit rewrote a settled value or lost a restored value.");
 
 	const std::vector<FTableEdit> Pending = First.ChangedValuesFrom(Stock);
 	const std::vector<FTableEdit> Merged = Next.ChangedValuesFrom(First, Pending);
@@ -477,21 +506,29 @@ static void TestLiveValueChanges()
 	Require(Live.GetBytes() == Next.GetBytes(), "A new save discarded a write waiting for the live table.");
 }
 
-static void TestNativeMasteryDescription(const FArchive& Archive, const FPath& Assets, const std::string& Tree, size_t Index)
+static void TestNativeMasteryDescription(
+	const FArchive& Archive, const FPath& Assets, const std::string& Tree, size_t Index)
 {
 	static constexpr std::array<std::pair<const char*, const char*>, 4> Languages{{
-		{"zh", "cs"}, {"en", "en"}, {"ja", "jp"}, {"ko", "ko"},
+		{"zh", "cs"},
+		{"en", "en"},
+		{"ja", "jp"},
+		{"ko", "ko"},
 	}};
 	const FValue Descriptions = FFiles::ReadDocument(Assets / "skillboard.lang.yaml");
+
 	for (const std::pair<const char*, const char*>& Language : Languages)
 	{
-		const FMessagePack Native(Archive.Read(std::string("system/table/text/") + Language.second + "/text_skillboard.msg"));
+		const FMessagePack Native(
+			Archive.Read(std::string("system/table/text/") + Language.second + "/text_skillboard.msg"));
 		const size_t Rows = Native.FindKey(0, "rows_").value();
 		std::string Text;
+
 		for (size_t Row = Rows + 1; Row < Native.GetNode(Rows).Next; Row = Native.GetNode(Row).Next)
 		{
 			const size_t Column = Native.FindKey(Row, "column_").value();
 			const size_t Key = Native.FindKey(Column, "id_hash_").value();
+
 			if (Native.Text(Key) == "TXT_SB_EXPL_PL1200_CM023")
 			{
 				Text = Native.Text(Native.FindKey(Column, "text_").value());
@@ -532,8 +569,8 @@ static void TestRestrictedTableImport()
 
 	FTable Effective = Stock;
 	Effective.ApplyEdits(FTableEdit::Parse(Filtered, EStateFile::LimitBonus));
-	Require(Effective.ReadValue(0, 0) == 7.0f && Effective.ReadValue(0, 1) == 0.0f &&
-		Effective.ReadWord(0, 56) == 0 && Effective.ReadValue(1, 0) == 0.0f,
+	Require(Effective.ReadValue(0, 0) == 7.0f && Effective.ReadValue(0, 1) == 0.0f && Effective.ReadWord(0, 56) == 0 &&
+			Effective.ReadValue(1, 0) == 0.0f,
 		"An unsupported limit bonus field reached the game table.");
 }
 
@@ -555,7 +592,8 @@ static void TestMasteryActivity(const FPath& Directory)
 	FValue Snapshot = FFiles::ReadDocument(SnapshotPath);
 	Snapshot["started"] = 0;
 	FFiles::WriteDocument(SnapshotPath, Snapshot);
-	Require(Commands.Execute("extras.LoadNativeMasteries", FValue::array()).empty(), "A recycled process ID kept stale mastery locks.");
+	Require(Commands.Execute("extras.LoadNativeMasteries", FValue::array()).empty(),
+		"A recycled process ID kept stale mastery locks.");
 }
 
 static void TestMasteryStages()
@@ -564,12 +602,14 @@ static void TestMasteryStages()
 	FMasteryTree Tree;
 	std::vector<FMasteryEffectState> States;
 	uint32_t Key = 1;
+
 	for (size_t Stage = 0; Stage < Requirements.size(); ++Stage)
 	{
 		FMasteryPhase& Phase = Tree.Phases[Stage];
 		Phase.Slot = static_cast<uint32_t>(Stage * 100);
 		Phase.Effect = {static_cast<uint32_t>(Stage + 90), 1};
 		Phase.Required = Requirements[Stage];
+
 		for (uint32_t Index = 0; Index < Phase.Required; ++Index)
 		{
 			Phase.Skills.push_back({Key, 1});
@@ -585,7 +625,8 @@ static void TestMasteryStages()
 	States.push_back({91, 0});
 	States.push_back({16, 1});
 	Require(!Tree.CanActivatePhase(0, States), "Two native skills unlocked the first phase.");
-	Require(Tree.Phases[0].Skills.front().IsActive(States), "An already active native skill was eligible for reactivation.");
+	Require(Tree.Phases[0].Skills.front().IsActive(States),
+		"An already active native skill was eligible for reactivation.");
 	States[0].Flags |= 1;
 	Require(!Tree.CanActivatePhase(0, States), "A repeated native and extra choice counted twice.");
 	States[2].Flags |= 1;
@@ -596,7 +637,8 @@ static void TestMasteryStages()
 	States[8].Flags |= 1;
 	Require(Tree.CanActivatePhase(1, States), "Five native skills and one extra did not unlock the second phase.");
 	States[15].Flags = 0;
-	Require(!Tree.CanActivatePhase(1, States), "An eligible first-phase skill count bypassed actual first-phase activation.");
+	Require(!Tree.CanActivatePhase(1, States),
+		"An eligible first-phase skill count bypassed actual first-phase activation.");
 	States[15].Flags |= 1;
 
 	States[14].Flags |= 1;
@@ -611,9 +653,11 @@ static void TestMessagePackEdits()
 {
 	const FMessagePack Table({0x82, 0xa1, 'x', 0xd9, 1, '1', 0xa1, 'x', 0xc2});
 	const std::vector<FMessageField> Fields = Table.Fields();
-	Require(Fields.size() == 2 && Fields[0].Path == "x" && Fields[1].Path == "x#1", "Duplicate MessagePack keys were lost.");
+	Require(Fields.size() == 2 && Fields[0].Path == "x" && Fields[1].Path == "x#1",
+		"Duplicate MessagePack keys were lost.");
 	const FBytes Edited = Table.ReplaceScalars({{Fields[0].Node, "2"}, {Fields[1].Node, "true"}});
-	Require(Edited == FBytes({0x82, 0xa1, 'x', 0xd9, 1, '2', 0xa1, 'x', 0xc3}), "A MessagePack edit changed an untouched byte.");
+	Require(Edited == FBytes({0x82, 0xa1, 'x', 0xd9, 1, '2', 0xa1, 'x', 0xc3}),
+		"A MessagePack edit changed an untouched byte.");
 }
 
 static void TestMotionScaling()
@@ -642,6 +686,7 @@ static void TestNativeMasteryRequirements(const FArchive& Archive, const FValue&
 	constexpr size_t RowSize = 20;
 	Require(Categories.size() > sizeof(uint64_t) && (Categories.size() - sizeof(uint64_t)) % RowSize == 0,
 		"The game's mastery category table has an unsupported layout.");
+
 	for (size_t Row = sizeof(uint64_t); Row < Categories.size(); Row += RowSize)
 	{
 		for (size_t Stage = 0; Stage < Requirements.size(); ++Stage)
@@ -657,7 +702,8 @@ static void TestStartup(const FPath& Directory)
 {
 	const FPath Assets = Directory / "assets";
 	const FValue Sigils = {{"sigils", FValue::array({{{"hash", "0123ABCD"}, {"skill1", "1234ABCD"}}})}};
-	const FValue Labels = {{"en", {{"0123ABCD", "Attack Power"}}}, {"zh", {{"0123ABCD", "\xe6\x94\xbb\xe5\x87\xbb\xe5\x8a\x9b"}}}};
+	const FValue Labels = {
+		{"en", {{"0123ABCD", "Attack Power"}}}, {"zh", {{"0123ABCD", "\xe6\x94\xbb\xe5\x87\xbb\xe5\x8a\x9b"}}}};
 	const FValue Names = {{"en", {{"PL0000", "Gran"}}}, {"zh", {{"PL0000", "\xe5\x8f\xa4\xe5\x85\xb0"}}}};
 	FFiles::WriteDocument(Assets / "chara.lang.yaml", Names);
 	FFiles::WriteDocument(Assets / "chara.yaml", FValue::object());
@@ -675,12 +721,15 @@ static void TestStartup(const FPath& Directory)
 
 	FValue Saved = Fresh.at("config");
 	Saved["lang"] = "zh";
-	Saved["slots"].push_back({{"enabled", false}, {"items", FValue::array({{{"gem", "0123ABCD"}, {"hash", "1234ABCD"}, {"level", 23}}})}});
+	Saved["slots"].push_back(
+		{{"enabled", false}, {"items", FValue::array({{{"gem", "0123ABCD"}, {"hash", "1234ABCD"}, {"level", 23}}})}});
 	State.Write(EStateFile::Loadout, Saved);
 	const FValue Localized = Commands.Execute("startup.Load", {"en"});
-	Require(Localized.at("config") == Saved && Localized.at("lang") == "zh", "Startup lost the saved loadout or its locale.");
+	Require(Localized.at("config") == Saved && Localized.at("lang") == "zh",
+		"Startup lost the saved loadout or its locale.");
 	Require(Localized.at("charaNames") == Names.at("zh") && Localized.at("names") == Labels.at("zh") &&
-		Localized.at("sigils") == Sigils, "The initial page received the wrong catalog or locale.");
+			Localized.at("sigils") == Sigils,
+		"The initial page received the wrong catalog or locale.");
 
 	const FBytes Invalid{'[', '\r', '\n'};
 	FFiles::WriteBytes(Loadout, Invalid);

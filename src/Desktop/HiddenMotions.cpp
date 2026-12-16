@@ -7,9 +7,9 @@
 
 struct FMotionTrackFile
 {
-	FPath Path;
-	uint64_t Digest = 0;
-	size_t Size = 0;
+		FPath Path;
+		uint64_t Digest = 0;
+		size_t Size = 0;
 };
 
 using FMotionTracks = std::map<std::string, FMotionTrackFile, std::less<>>;
@@ -26,6 +26,7 @@ FValue FActionTables::ListHiddenMotions()
 {
 	const FActionTrackSource Source = OpenTrackSource();
 	FValue Result = FValue::array();
+
 	if (!std::filesystem::is_directory(Source.Extracted))
 	{
 		return Result;
@@ -33,6 +34,7 @@ FValue FActionTables::ListHiddenMotions()
 
 	FMotions Files;
 	std::set<std::string, std::less<>> FsmMotions;
+
 	for (const std::filesystem::directory_entry& File : std::filesystem::directory_iterator(Source.Extracted))
 	{
 		if (File.path().extension() != ".xml")
@@ -40,8 +42,9 @@ FValue FActionTables::ListHiddenMotions()
 			continue;
 		}
 
-		const std::optional<FActionTrackId> Track = FActionTrackId::FromFilename(Source.Character,
-			FFiles::ToUtf8(File.path().filename()));
+		const std::optional<FActionTrackId> Track =
+			FActionTrackId::FromFilename(Source.Character, FFiles::ToUtf8(File.path().filename()));
+
 		if (!Track || (Track->Sub != "0" && Track->Kind != "flags"))
 		{
 			continue;
@@ -50,6 +53,7 @@ FValue FActionTables::ListHiddenMotions()
 		try
 		{
 			const FBytes Bytes = FFiles::ReadBytes(File.path(), XmlSizeLimit);
+
 			if (Track->Kind == "flags" && HasFsmFlag(Bytes))
 			{
 				FsmMotions.insert(Track->Motion);
@@ -57,8 +61,8 @@ FValue FActionTables::ListHiddenMotions()
 
 			if (Track->Sub == "0")
 			{
-				Files[Track->Motion].emplace(Track->Kind,
-					FMotionTrackFile{File.path(), XXH64(Bytes.data(), Bytes.size(), 0), Bytes.size()});
+				Files[Track->Motion].emplace(
+					Track->Kind, FMotionTrackFile{File.path(), XXH64(Bytes.data(), Bytes.size(), 0), Bytes.size()});
 			}
 		}
 		catch (const std::exception&)
@@ -78,9 +82,11 @@ FValue FActionTables::ListHiddenMotions()
 	const FValue Edits = State.ReadEdits(EStateFile::ActionEdits);
 	const FMotionCounts Referenced = MotionReferences(Source.Character, Edits, true);
 	std::map<std::string, FValue, std::less<>> OtherReferences;
+
 	if (StockArchive())
 	{
 		std::set<std::string, std::less<>> Characters;
+
 		for (const FValue& Code : ListCharacters())
 		{
 			Characters.insert(Code.get<std::string>());
@@ -117,10 +123,14 @@ FValue FActionTables::ListHiddenMotions()
 			continue;
 		}
 
-		const std::string Group = Motion.second.contains("attack") || FsmMotions.contains(Motion.first) ? "skill" : "other";
+		const std::string Group =
+			Motion.second.contains("attack") || FsmMotions.contains(Motion.first) ? "skill" : "other";
 		const std::string Duplicate = ClosestMotion(Motion.first, Files);
-		Result.push_back({{"motion", Motion.first}, {"name", ""}, {"group", Group},
-			{"refByOtherChars", OtherReferences[Motion.first]}, {"duplicateOf", Duplicate},
+		Result.push_back({{"motion", Motion.first},
+			{"name", ""},
+			{"group", Group},
+			{"refByOtherChars", OtherReferences[Motion.first]},
+			{"duplicateOf", Duplicate},
 			{"duplicateReferenced", !Duplicate.empty() && Referenced.contains(Duplicate)}});
 	}
 
@@ -132,6 +142,7 @@ static std::string ClosestMotion(std::string_view Motion, const FMotions& Files)
 	const FMotionTracks& Current = Files.find(Motion)->second;
 	size_t Best = 0;
 	std::string Match;
+
 	for (const std::pair<const std::string, FMotionTracks>& Other : Files)
 	{
 		if (Other.first == Motion)
@@ -140,9 +151,11 @@ static std::string ClosestMotion(std::string_view Motion, const FMotions& Files)
 		}
 
 		size_t Shared = 0;
+
 		for (const std::pair<const std::string, FMotionTrackFile>& Track : Current)
 		{
 			const FMotionTracks::const_iterator Candidate = Other.second.find(Track.first);
+
 			if (Candidate != Other.second.end() && SameTrack(Track.second, Candidate->second))
 			{
 				++Shared;
@@ -163,11 +176,13 @@ static bool HasFsmFlag(const FBytes& Bytes)
 {
 	const std::string_view Xml(reinterpret_cast<const char*>(Bytes.data()), Bytes.size());
 	static constexpr std::string_view Field = "Flag1=\"";
+
 	for (size_t Start = Xml.find(Field); Start != std::string_view::npos; Start = Xml.find(Field, Start + Field.size()))
 	{
 		const char* Begin = Xml.data() + Start + Field.size();
 		uint64_t Bits = 0;
 		const std::from_chars_result Result = std::from_chars(Begin, Xml.data() + Xml.size(), Bits);
+
 		if (Result.ec == std::errc() && Result.ptr != Xml.data() + Xml.size() && *Result.ptr == '"' && (Bits & 16))
 		{
 			return true;

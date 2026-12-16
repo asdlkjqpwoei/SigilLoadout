@@ -13,8 +13,11 @@ static std::mutex SessionLock;
 extern "C"
 {
 	__declspec(dllexport) void __cdecl SLW_Initialize(GBFR20_LogCallback Log);
-	__declspec(dllexport) int __cdecl SLW_Start(const wchar_t* ModDirectory, FReadGameFile Read, FReleaseGameFile Release,
-		FStoreGameFile Store, FCommitGameFiles Commit);
+	__declspec(dllexport) int __cdecl SLW_Start(const wchar_t* ModDirectory,
+		FReadGameFile Read,
+		FReleaseGameFile Release,
+		FStoreGameFile Store,
+		FCommitGameFiles Commit);
 	__declspec(dllexport) void __cdecl SLW_Stop();
 }
 
@@ -24,10 +27,14 @@ void __cdecl SLW_Initialize(GBFR20_LogCallback Log)
 	GBFR20_Initialize();
 }
 
-int __cdecl SLW_Start(const wchar_t* ModDirectory, FReadGameFile Read, FReleaseGameFile Release,
-	FStoreGameFile Store, FCommitGameFiles Commit)
+int __cdecl SLW_Start(const wchar_t* ModDirectory,
+	FReadGameFile Read,
+	FReleaseGameFile Release,
+	FStoreGameFile Store,
+	FCommitGameFiles Commit)
 {
 	std::lock_guard Guard(SessionLock);
+
 	if (Session)
 	{
 		return 1;

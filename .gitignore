@@ -95,3 +95,8 @@ Cache/
 *.log
 *.log.*
 *.dmp
+
+# Private documentation and verification output
+/docs/
+/.pipeline/
+__pycache__/

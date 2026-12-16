@@ -12,6 +12,7 @@ int wmain(int Count, wchar_t** Arguments)
 	}
 
 	const std::wstring_view Mode = Arguments[1];
+
 	if (Mode == L"tracks" && Count == 2)
 	{
 		return RunActionTrackTests();
@@ -28,7 +29,7 @@ int wmain(int Count, wchar_t** Arguments)
 	}
 
 	std::cerr << "Usage: SigilLoadoutTest [core <game directory> <custom table directory> [assets directory]]\n"
-		"       SigilLoadoutTest imports <mod directory> <custom data directory> <scratch state directory>\n";
+				 "       SigilLoadoutTest imports <mod directory> <custom data directory> <scratch state directory>\n";
 	return 2;
 }
 

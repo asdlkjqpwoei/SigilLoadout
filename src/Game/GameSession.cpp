@@ -20,6 +20,7 @@ FBytes FGameFileAccess::ReadEffective(const std::string& Name) const
 	uint32_t Size = 0;
 	const uint8_t* Data = Read(Name.c_str(), &Size);
 	const std::unique_ptr<const uint8_t, FReleaseGameFile> Owner(Data, Release);
+
 	if (!Data || !Size)
 	{
 		throw std::runtime_error("Utility Manager could not read " + Name);
@@ -81,16 +82,20 @@ void FGameSession::ApplyHotTables()
 	for (size_t Index = 0; Index < Tables.size(); ++Index)
 	{
 		FTableState& Data = Tables[Index];
+
 		if (!Data.Pending)
 		{
 			continue;
 		}
 
 		const ETable Table = static_cast<ETable>(Index);
+
 		if (Table == ETable::SigilStatus)
 		{
-			const int Result = GBFR20_WriteSkillStatusTable(Data.Desired.data(), static_cast<uint32_t>(Data.Desired.size()));
+			const int Result =
+				GBFR20_WriteSkillStatusTable(Data.Desired.data(), static_cast<uint32_t>(Data.Desired.size()));
 			Data.Pending = Result == GBFR20_TABLE_BUFFER_UNREADABLE || Result == GBFR20_TABLE_NOT_READY;
+
 			if (Result >= 0)
 			{
 				gbfr::native::Log(std::format("Loaded {} edited skill status rows into the live table.", Result));
@@ -100,11 +105,13 @@ void FGameSession::ApplyHotTables()
 		}
 
 		size_t Completed = 0;
+
 		for (const FTableEdit& Edit : Data.PendingValues)
 		{
 			const int Result = Table == ETable::LimitBonus
 				? GBFR20_SetLimitBonusLevels(Edit.Key, Edit.Mask, Edit.Values.data())
 				: GBFR20_SetSkillboardValues(Edit.Key, Edit.Mask, Edit.Values.data());
+
 			if (Result == GBFR20_TABLE_BUFFER_UNREADABLE || Result == GBFR20_TABLE_NOT_READY ||
 				(Table == ETable::SkillboardActions && Result == GBFR20_TABLE_SLOT_UNRESOLVED))
 			{
@@ -123,6 +130,7 @@ void FGameSession::ApplyHotTables()
 
 		Data.PendingValues.erase(Data.PendingValues.begin(), Data.PendingValues.begin() + Completed);
 		Data.Pending = !Data.PendingValues.empty();
+
 		if (Table == ETable::LimitBonus && Completed)
 		{
 			gbfr::native::Log(std::format("Updated {} character enhancement parameter keys.", Completed));
@@ -133,6 +141,7 @@ void FGameSession::ApplyHotTables()
 bool FGameSession::ApplyLoadout()
 {
 	FLoadout Loadout = FState::ParseLoadout(State.Read(EStateFile::Loadout));
+
 	if (Loadout == AppliedLoadout)
 	{
 		return false;
@@ -142,6 +151,7 @@ bool FGameSession::ApplyLoadout()
 	std::vector<GBFR20_ExclusiveOverride> Overrides;
 	Slots.reserve(Loadout.Slots.size());
 	Overrides.reserve(Loadout.DisabledExclusives.size());
+
 	for (const FLoadoutSlot& Slot : Loadout.Slots)
 	{
 		const uint32_t Secondary = Slot.SubSkill ? Slot.SubSkill : gbfr::native::kUnwornCharacterHash;
@@ -153,8 +163,10 @@ bool FGameSession::ApplyLoadout()
 		Overrides.push_back({Toggle.Character, Toggle.Skill, 1, {}});
 	}
 
-	if (!GBFR20_ApplyLoadout(Slots.data(), static_cast<uint32_t>(Slots.size()), Overrides.data(),
-		static_cast<uint32_t>(Overrides.size())))
+	if (!GBFR20_ApplyLoadout(Slots.data(),
+			static_cast<uint32_t>(Slots.size()),
+			Overrides.data(),
+			static_cast<uint32_t>(Overrides.size())))
 	{
 		return false;
 	}
@@ -167,6 +179,7 @@ bool FGameSession::ApplyLoadout()
 bool FGameSession::ApplyMasteries()
 {
 	FValue Characters = State.Read(EStateFile::ExtraMasteries).at("characters");
+
 	if (Characters == AppliedMasteries)
 	{
 		return false;
@@ -202,18 +215,25 @@ void FGameSession::RefreshAll(bool Startup)
 	using FClock = std::chrono::steady_clock;
 	const FClock::time_point Now = FClock::now();
 	static constexpr std::array WatchedFiles{
-		EStateFile::Loadout, EStateFile::SigilEdits, EStateFile::LimitBonus, EStateFile::Skillboard,
-		EStateFile::LegacyImports, EStateFile::ExtraMasteries,
+		EStateFile::Loadout,
+		EStateFile::SigilEdits,
+		EStateFile::LimitBonus,
+		EStateFile::Skillboard,
+		EStateFile::LegacyImports,
+		EStateFile::ExtraMasteries,
 	};
 	bool Queued = false;
+
 	for (EStateFile File : WatchedFiles)
 	{
 		try
 		{
 			const size_t Index = static_cast<size_t>(File);
 			FPath Path = State.ExistingPath(File);
-			const std::filesystem::file_time_type Stamp = Path.empty() ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(Path);
+			const std::filesystem::file_time_type Stamp =
+				Path.empty() ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(Path);
 			const std::pair<FPath, std::filesystem::file_time_type> Version(std::move(Path), Stamp);
+
 			if (Version != Observed[Index])
 			{
 				Observed[Index] = Version;
@@ -286,12 +306,14 @@ void FGameSession::RefreshAll(bool Startup)
 	}
 
 	const bool ImportsChanged = Changed[static_cast<size_t>(EStateFile::LegacyImports)];
+
 	if (ImportsChanged || Changed[static_cast<size_t>(EStateFile::LimitBonus)] ||
 		Changed[static_cast<size_t>(EStateFile::SigilEdits)] || Changed[static_cast<size_t>(EStateFile::Skillboard)])
 	{
 		try
 		{
 			const FValue LegacyImports = State.Read(EStateFile::LegacyImports);
+
 			for (const FTableSchema& Schema : FTableSchema::Supported())
 			{
 				if (ImportsChanged || Changed[static_cast<size_t>(Schema.Editor)])
@@ -329,6 +351,7 @@ void FGameSession::RefreshMasteryActivity()
 	try
 	{
 		FValue Active = FMasteryRuntime::Get().ReadNativeMasteries(*MasteryCatalog);
+
 		if (Active != PublishedMasteries)
 		{
 			FMasteryActivity::Publish(FFiles::CacheDirectory(ModDirectory), Active);
@@ -348,6 +371,7 @@ void FGameSession::RegisterActionMessages(EStateFile File)
 		const bool Character = File == EStateFile::ActionEdits;
 		const FValue Edits = State.ReadEdits(File);
 		std::set<std::string, std::less<>> MessageNames;
+
 		for (const FValue& Edit : Edits)
 		{
 			if (!Edit.at("value").is_null())
@@ -360,11 +384,14 @@ void FGameSession::RegisterActionMessages(EStateFile File)
 		{
 			try
 			{
-				const std::string Name = Character ? FActionMessage::ActionEntry(Table) : FActionMessage::GlobalTableName(Table);
+				const std::string Name =
+					Character ? FActionMessage::ActionEntry(Table) : FActionMessage::GlobalTableName(Table);
 				const FMessagePack Original(Files.ReadEffective(Name));
 				const FActionMessageEdits Result = Character
 					? FActionMessage::BuildCharacter(Table, Original, Edits, true)
-					: FActionMessage::BuildGlobal(Table, Original, Edits, FActionMessage::GlobalEdits(Table, Edits), true);
+					: FActionMessage::BuildGlobal(
+						  Table, Original, Edits, FActionMessage::GlobalEdits(Table, Edits), true);
+
 				if (!Result.Output.empty())
 				{
 					Files.Register(Name, Result.Output);
@@ -388,6 +415,7 @@ void FGameSession::ReloadTable(const FTableSchema& Schema, const FValue& LegacyI
 	const ETable Table = Schema.Type;
 	FTableState& Data = Tables.at(static_cast<size_t>(Table));
 	FValue Document = State.Read(Schema.Editor);
+
 	if (!Data.EditorKeys)
 	{
 		if (LegacyImports.empty() && Document.at("edits").empty())
@@ -400,6 +428,7 @@ void FGameSession::ReloadTable(const FTableSchema& Schema, const FValue& LegacyI
 
 	FTableEdit::MigrateLegacy(Schema, Document, LegacyImports, *Data.EditorKeys);
 	FValue DesiredEdits = FTableEdit::FilterEdits(Schema, Document.at("edits"), *Data.EditorKeys);
+
 	if (Data.LastEdits == DesiredEdits)
 	{
 		return;
@@ -420,6 +449,7 @@ void FGameSession::ReloadTable(const FTableSchema& Schema, const FValue& LegacyI
 
 	const FTable Base(Table, Data.Baseline);
 	FTable Next = Base;
+
 	if (!Edits.empty())
 	{
 		Next.ApplyEdits(Edits);
@@ -476,6 +506,7 @@ void FGameSession::Run(std::stop_token Stop)
 	while (!Stop.stop_requested())
 	{
 		const FClock::time_point Now = FClock::now();
+
 		if (Now >= NextRead)
 		{
 			RefreshAll();
@@ -489,7 +520,8 @@ void FGameSession::Run(std::stop_token Stop)
 			NextLive = Now + LiveInterval;
 		}
 
-		Wake.wait_until(Guard, Stop, std::min(NextRead, NextLive), std::bind_front(&std::stop_token::stop_requested, Stop));
+		Wake.wait_until(
+			Guard, Stop, std::min(NextRead, NextLive), std::bind_front(&std::stop_token::stop_requested, Stop));
 	}
 }
 

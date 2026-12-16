@@ -9,8 +9,8 @@
 static const char* ImportEditor(ETable Table);
 
 FCommands::FCommands(FPath ModDirectory, FState State)
-	: AssetDirectory(ModDirectory / "assets"), CacheDirectory(FFiles::CacheDirectory(ModDirectory)), State(std::move(State)),
-	Game(ModDirectory, this->State), Actions(Game, ModDirectory, this->State)
+	: AssetDirectory(ModDirectory / "assets"), CacheDirectory(FFiles::CacheDirectory(ModDirectory)),
+	  State(std::move(State)), Game(ModDirectory, this->State), Actions(Game, ModDirectory, this->State)
 {
 }
 
@@ -22,6 +22,7 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 	}
 
 	PrepareState();
+
 	if (Method == "loadoutservice.LoadSigils")
 	{
 		return Asset("sigils").dump();
@@ -157,7 +158,8 @@ FValue FCommands::Execute(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "actionsservice.LoadParamLabels")
 	{
-		const std::string_view Language = Arguments.empty() ? std::string_view("zh")
+		const std::string_view Language = Arguments.empty()
+			? std::string_view("zh")
 			: std::string_view(Arguments.at(0).get_ref<const std::string&>());
 		return LanguageAsset("param_labels", Language);
 	}
@@ -174,6 +176,7 @@ FValue FCommands::ImportTable(const FPath& Path)
 {
 	PrepareState();
 	const std::string Filename = FFiles::ToUtf8(Path.filename());
+
 	for (const FTableSchema& Schema : FTableSchema::Supported())
 	{
 		if (_stricmp(Filename.c_str(), Schema.Name.data()) == 0)
@@ -183,6 +186,7 @@ FValue FCommands::ImportTable(const FPath& Path)
 	}
 
 	const std::string Action = FActionMessage::ArchivePath(Filename);
+
 	if (Action.empty())
 	{
 		return {{"ignored", true}};
@@ -198,6 +202,7 @@ FValue FCommands::ImportTable(const FPath& Path)
 const FValue& FCommands::Asset(std::string_view Name)
 {
 	const std::map<std::string, FValue, std::less<>>::iterator Found = Catalogs.find(Name);
+
 	if (Found != Catalogs.end())
 	{
 		return Found->second;
@@ -236,9 +241,11 @@ FValue FCommands::LoadStartup(std::string_view DefaultLanguage)
 
 	std::string_view Language = DefaultLanguage;
 	const FValue::const_iterator SavedLanguage = Config.find("lang");
+
 	if (SavedLanguage != Config.end() && SavedLanguage->is_string())
 	{
 		const std::string& Value = SavedLanguage->get_ref<const std::string&>();
+
 		if (Value == "en" || Value == "ja" || Value == "ko" || Value == "zh")
 		{
 			Language = Value;
@@ -254,11 +261,13 @@ FValue FCommands::LoadStartup(std::string_view DefaultLanguage)
 		{"names", "sigils.lang"},
 		{"sigils", "sigils"},
 	}};
+
 	for (const FCatalog& Source : Sources)
 	{
 		try
 		{
-			Data[Source.first] = Source.second.ends_with(".lang") ? LanguageAsset(Source.second, Language) : Asset(Source.second);
+			Data[Source.first] =
+				Source.second.ends_with(".lang") ? LanguageAsset(Source.second, Language) : Asset(Source.second);
 		}
 		catch (const std::exception& Error)
 		{
@@ -290,6 +299,7 @@ FValue FCommands::ImportBinaryTable(const FTableSchema& Schema, const FPath& Pat
 	const FTableEditKeys& Keys = TableEditKeys(Schema);
 	const FValue Delta = FTableEdit::FilterImport(Schema, Stock.Diff(Custom), Keys);
 	FValue Incoming = FTableEdit::ExtractImported(Schema, Delta);
+
 	if (Incoming.empty())
 	{
 		return {{"ignored", true}};
@@ -316,6 +326,7 @@ void FCommands::PrepareState()
 const FTableEditKeys& FCommands::TableEditKeys(const FTableSchema& Schema)
 {
 	const std::map<ETable, FTableEditKeys>::const_iterator Found = EditorKeys.find(Schema.Type);
+
 	if (Found != EditorKeys.end())
 	{
 		return Found->second;
@@ -380,8 +391,8 @@ FValue FCommands::CallAction(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "actionsservice.LoadFlags" || Method == "actionsservice.LoadFlagsOriginal")
 	{
-		const FActionTrackId Track = FActionTrackId::Parse(Arguments.at(0).get_ref<const std::string&>(),
-			Arguments.at(1).get_ref<const std::string&>(), "flags");
+		const FActionTrackId Track = FActionTrackId::Parse(
+			Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>(), "flags");
 		return Actions.LoadFlags(Track, Method == "actionsservice.LoadFlagsOriginal");
 	}
 
@@ -403,7 +414,8 @@ FValue FCommands::CallAction(std::string_view Method, const FValue& Arguments)
 	if (Method == "actionsservice.LoadTrack" || Method == "actionsservice.LoadTrackOriginal")
 	{
 		const FActionTrackId Track = FActionTrackId::Parse(Arguments.at(0).get_ref<const std::string&>(),
-			Arguments.at(1).get_ref<const std::string&>(), Arguments.at(2).get_ref<const std::string&>());
+			Arguments.at(1).get_ref<const std::string&>(),
+			Arguments.at(2).get_ref<const std::string&>());
 		return Actions.LoadTrack(Track, Method == "actionsservice.LoadTrackOriginal");
 	}
 
@@ -425,8 +437,8 @@ FValue FCommands::CallAction(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "actionsservice.SaveFlags")
 	{
-		const FActionTrackId Track = FActionTrackId::Parse(Arguments.at(0).get_ref<const std::string&>(),
-			Arguments.at(1).get_ref<const std::string&>(), "flags");
+		const FActionTrackId Track = FActionTrackId::Parse(
+			Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>(), "flags");
 		Actions.SaveFlags(Track, Arguments.at(2));
 		return nullptr;
 	}
@@ -467,17 +479,20 @@ FValue FCommands::CallAction(std::string_view Method, const FValue& Arguments)
 
 	if (Method == "gameservice.MotInfo")
 	{
-		return Game.InspectMotion(Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>());
+		return Game.InspectMotion(
+			Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>());
 	}
 
 	if (Method == "gameservice.MotScale")
 	{
-		return Game.MotionScale(Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>());
+		return Game.MotionScale(
+			Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>());
 	}
 
 	if (Method == "gameservice.ScaleMotRootMotion")
 	{
-		return Game.ScaleMotion(Arguments.at(0).get_ref<const std::string&>(), Arguments.at(1).get_ref<const std::string&>(),
+		return Game.ScaleMotion(Arguments.at(0).get_ref<const std::string&>(),
+			Arguments.at(1).get_ref<const std::string&>(),
 			Arguments.at(2).get<double>());
 	}
 
@@ -493,6 +508,7 @@ FValue FCommands::CallAction(std::string_view Method, const FValue& Arguments)
 FValue FCommands::NormalizeMasteries(const FValue& Characters)
 {
 	const FValue& Catalog = Asset("skillboard");
+
 	if (!Characters.is_object() || Characters.size() > Catalog.size())
 	{
 		throw std::runtime_error("Invalid extra mastery selection.");
@@ -500,11 +516,13 @@ FValue FCommands::NormalizeMasteries(const FValue& Characters)
 
 	const FValue& Roster = Asset("chara");
 	FValue Result = FValue::object();
+
 	for (const FValue& Character : Catalog)
 	{
 		const std::string& Id = Character.at("id").get_ref<const std::string&>();
 		const std::string& Hash = Roster.at(Id).at("hash").get_ref<const std::string&>();
 		const FValue::const_iterator Selected = Characters.find(Hash);
+
 		if (Selected == Characters.end())
 		{
 			continue;
@@ -516,6 +534,7 @@ FValue FCommands::NormalizeMasteries(const FValue& Characters)
 		}
 
 		std::set<std::string_view> Skills;
+
 		for (const FValue& Tree : Character.at("types"))
 		{
 			for (const FValue& Tier : Tree.at("skills"))
@@ -528,9 +547,11 @@ FValue FCommands::NormalizeMasteries(const FValue& Characters)
 		}
 
 		std::set<std::string> Keys;
+
 		for (const FValue& Key : *Selected)
 		{
 			const std::string Effect = FState::PrintHash(FState::ParseHash(Key.get_ref<const std::string&>()));
+
 			if (Skills.contains(Effect))
 			{
 				Keys.insert(Effect);

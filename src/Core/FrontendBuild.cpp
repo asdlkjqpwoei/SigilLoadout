@@ -8,20 +8,20 @@
 
 class FFrontendScript final
 {
-public:
-	FFrontendScript();
+	public:
+		FFrontendScript();
 
-	void Configure(const FValue& Paths);
-	void Evaluate(std::string_view Code, std::string_view Name);
-	void Load(const FPath& Script);
-	void WaitForBuild();
+		void Configure(const FValue& Paths);
+		void Evaluate(std::string_view Code, std::string_view Name);
+		void Load(const FPath& Script);
+		void WaitForBuild();
 
-protected:
-	void Define(const char* Name, JSCFunction* Function, int Count);
+	protected:
+		void Define(const char* Name, JSCFunction* Function, int Count);
 
-private:
-	std::unique_ptr<JSRuntime, decltype(&JS_FreeRuntime)> Runtime;
-	std::unique_ptr<JSContext, decltype(&JS_FreeContext)> Context;
+	private:
+		std::unique_ptr<JSRuntime, decltype(&JS_FreeRuntime)> Runtime;
+		std::unique_ptr<JSContext, decltype(&JS_FreeContext)> Context;
 };
 
 static JSValue CopyFile(JSContext* Context, JSValueConst, int Count, JSValueConst* Arguments);
@@ -40,25 +40,30 @@ static std::string ReadText(const FPath& Path);
 static std::string StringArgument(JSContext* Context, JSValueConst Value);
 static void ThrowScriptError(JSContext* Context);
 
-void FFrontendBuild::Build(const FPath& Source, const FPath& Integration, const FPath& Packages,
-	const FPath& Workspace, const FPath& Output)
+void FFrontendBuild::Build(
+	const FPath& Source, const FPath& Integration, const FPath& Packages, const FPath& Workspace, const FPath& Output)
 {
 	std::filesystem::create_directories(Workspace);
 	std::filesystem::create_directories(Output);
 	const FValue Index = FFiles::ReadDocument(Packages / "packages.json");
 	FFrontendScript Script;
-	Script.Configure({{"source", PathText(Source)}, {"integration", PathText(Integration)}, {"packages", PathText(Packages)},
-		{"workspace", PathText(Workspace)}, {"output", PathText(Output)}, {"index", Index}});
-	Script.Load(Packages / FFiles::FromUtf8(Index.at("typescript").get_ref<const std::string&>()) / "lib/typescript.js");
-	Script.Load(Packages / FFiles::FromUtf8(Index.at("rollup").get_ref<const std::string&>()) / "dist/rollup.browser.js");
+	Script.Configure({{"source", PathText(Source)},
+		{"integration", PathText(Integration)},
+		{"packages", PathText(Packages)},
+		{"workspace", PathText(Workspace)},
+		{"output", PathText(Output)},
+		{"index", Index}});
+	Script.Load(
+		Packages / FFiles::FromUtf8(Index.at("typescript").get_ref<const std::string&>()) / "lib/typescript.js");
+	Script.Load(
+		Packages / FFiles::FromUtf8(Index.at("rollup").get_ref<const std::string&>()) / "dist/rollup.browser.js");
 	Script.Load(Packages / FFiles::FromUtf8(Index.at("terser").get_ref<const std::string&>()) / "dist/bundle.min.js");
 	Script.Load(Integration / "Prepare.mjs");
 	Script.Load(Integration / "BuildFrontend.js");
 	Script.WaitForBuild();
 }
 
-FFrontendScript::FFrontendScript()
-	: Runtime(JS_NewRuntime(), JS_FreeRuntime), Context(nullptr, JS_FreeContext)
+FFrontendScript::FFrontendScript() : Runtime(JS_NewRuntime(), JS_FreeRuntime), Context(nullptr, JS_FreeContext)
 {
 	if (!Runtime)
 	{
@@ -68,6 +73,7 @@ FFrontendScript::FFrontendScript()
 	// Leave headroom below PrepareAssets' 32 MiB stack reserve for native calls in Debug builds.
 	JS_SetMaxStackSize(Runtime.get(), 24u << 20);
 	Context.reset(JS_NewContext(Runtime.get()));
+
 	if (!Context)
 	{
 		throw std::runtime_error("Cannot create the frontend compiler context.");
@@ -92,6 +98,7 @@ void FFrontendScript::Evaluate(std::string_view Code, std::string_view Name)
 	const std::string Source(Code);
 	const std::string Filename(Name);
 	JSValue Result = JS_Eval(Context.get(), Source.c_str(), Source.size(), Filename.c_str(), JS_EVAL_TYPE_GLOBAL);
+
 	if (JS_IsException(Result))
 	{
 		ThrowScriptError(Context.get());
@@ -108,7 +115,9 @@ void FFrontendScript::Load(const FPath& Script)
 void FFrontendScript::WaitForBuild()
 {
 	JSContext* State = Context.get();
-	JSValue Promise = JS_Eval(State, "buildFrontend()", sizeof("buildFrontend()") - 1, "frontend build", JS_EVAL_TYPE_GLOBAL);
+	JSValue Promise =
+		JS_Eval(State, "buildFrontend()", sizeof("buildFrontend()") - 1, "frontend build", JS_EVAL_TYPE_GLOBAL);
+
 	if (JS_IsException(Promise))
 	{
 		ThrowScriptError(State);
@@ -118,9 +127,11 @@ void FFrontendScript::WaitForBuild()
 	{
 		JSContext* Job = nullptr;
 		const int Status = JS_ExecutePendingJob(Runtime.get(), &Job);
+
 		if (Status <= 0)
 		{
 			JS_FreeValue(State, Promise);
+
 			if (Status < 0)
 			{
 				ThrowScriptError(Job);
@@ -131,6 +142,7 @@ void FFrontendScript::WaitForBuild()
 	}
 
 	const bool Passed = JS_PromiseState(State, Promise) == JS_PROMISE_FULFILLED;
+
 	if (!Passed)
 	{
 		JSValue Error = JS_PromiseResult(State, Promise);
@@ -158,7 +170,8 @@ static JSValue CopyFile(JSContext* Context, JSValueConst, int Count, JSValueCons
 		CheckArguments(Count, 2);
 		const FPath Output = PathArgument(Context, Arguments[1]);
 		std::filesystem::create_directories(Output.parent_path());
-		std::filesystem::copy_file(PathArgument(Context, Arguments[0]), Output, std::filesystem::copy_options::overwrite_existing);
+		std::filesystem::copy_file(
+			PathArgument(Context, Arguments[0]), Output, std::filesystem::copy_options::overwrite_existing);
 		return JS_UNDEFINED;
 	}
 	catch (const std::exception& Error)
@@ -186,7 +199,9 @@ static JSValue ListFiles(JSContext* Context, JSValueConst, int Count, JSValueCon
 	{
 		CheckArguments(Count, 1);
 		std::vector<std::string> Files;
-		for (const std::filesystem::directory_entry& Entry : std::filesystem::recursive_directory_iterator(PathArgument(Context, Arguments[0])))
+
+		for (const std::filesystem::directory_entry& Entry :
+			std::filesystem::recursive_directory_iterator(PathArgument(Context, Arguments[0])))
 		{
 			if (Entry.is_regular_file())
 			{
@@ -196,6 +211,7 @@ static JSValue ListFiles(JSContext* Context, JSValueConst, int Count, JSValueCon
 
 		std::ranges::sort(Files);
 		JSValue List = JS_NewArray(Context);
+
 		for (uint32_t Index = 0; Index < Files.size(); ++Index)
 		{
 			JS_SetPropertyUint32(Context, List, Index, JS_NewString(Context, Files[Index].c_str()));
@@ -279,6 +295,7 @@ static std::string FormatError(JSContext* Context, JSValueConst Error)
 {
 	std::string Message = StringArgument(Context, Error);
 	JSValue Stack = JS_GetPropertyStr(Context, Error, "stack");
+
 	if (JS_IsString(Stack))
 	{
 		Message += "\n" + StringArgument(Context, Stack);
@@ -309,6 +326,7 @@ static std::string StringArgument(JSContext* Context, JSValueConst Value)
 {
 	size_t Size = 0;
 	const char* Text = JS_ToCStringLen(Context, &Size, Value);
+
 	if (!Text)
 	{
 		throw std::runtime_error("Cannot read a frontend compiler string.");

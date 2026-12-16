@@ -13,8 +13,7 @@ static std::string MotionAsset(std::string_view Character, std::string_view Moti
 static std::string NormalizeMotionId(std::string_view Value);
 static FPath ReadEnvironmentPath(const wchar_t* Name);
 
-FGameData::FGameData(FPath ModDirectory, const FState& State)
-	: ModDirectory(std::move(ModDirectory)), State(State)
+FGameData::FGameData(FPath ModDirectory, const FState& State) : ModDirectory(std::move(ModDirectory)), State(State)
 {
 }
 
@@ -23,6 +22,7 @@ FPath FGameData::DetectGameDirectory()
 	for (const FPath& Library : FindSteamLibraries())
 	{
 		const FPath Directory = Library / "steamapps/common/Granblue Fantasy Relink";
+
 		if (IsGameDirectory(Directory))
 		{
 			return CanonicalDirectory(Directory);
@@ -33,6 +33,7 @@ FPath FGameData::DetectGameDirectory()
 	{
 		const FPath ProgramFiles = ReadEnvironmentPath(Variable);
 		const FPath Directory = ProgramFiles / "Steam/steamapps/common/Granblue Fantasy Relink";
+
 		if (!ProgramFiles.empty() && IsGameDirectory(Directory))
 		{
 			return CanonicalDirectory(Directory);
@@ -48,6 +49,7 @@ FPath FGameData::GameDirectory() const
 	{
 		const FValue Settings = State.Read(EStateFile::GameSettings);
 		const FPath Directory = FFiles::FromUtf8(Settings.value("gameDir", std::string()));
+
 		if (IsGameDirectory(Directory))
 		{
 			return CanonicalDirectory(Directory);
@@ -86,6 +88,7 @@ std::optional<FBytes> FGameData::FindAsset(std::string_view Name)
 const FArchive* FGameData::OpenArchive()
 {
 	const FPath Directory = GameDirectory();
+
 	if (Directory.empty())
 	{
 		Archive.reset();
@@ -95,6 +98,7 @@ const FArchive* FGameData::OpenArchive()
 	const FPath Index = Directory / "data.i";
 	const std::filesystem::file_time_type Time = std::filesystem::last_write_time(Index);
 	const uintmax_t Size = std::filesystem::file_size(Index);
+
 	if (!Archive || ArchiveDirectory != Directory || ArchiveTime != Time || ArchiveSize != Size)
 	{
 		Archive.emplace(Directory);
@@ -109,9 +113,11 @@ const FArchive* FGameData::OpenArchive()
 FBytes FGameData::ReadAsset(std::string_view Name)
 {
 	std::optional<FBytes> Data = FindAsset(Name);
+
 	if (!Data)
 	{
-		throw std::runtime_error("The game archive does not contain " + std::string(Name) + ". Check the game directory in Settings.");
+		throw std::runtime_error(
+			"The game archive does not contain " + std::string(Name) + ". Check the game directory in Settings.");
 	}
 
 	return std::move(*Data);
@@ -127,6 +133,7 @@ double FGameData::MotionScale(std::string_view Character, std::string_view Motio
 	const std::string Name = MotionAsset(Character, Motion);
 	const double Original = FMotion::Inspect(ReadAsset(Name)).Length();
 	const FPath Path = OverridePath(Name);
+
 	if (!std::filesystem::exists(Path))
 	{
 		return 1.0;
@@ -141,6 +148,7 @@ FValue FGameData::ScaleMotion(std::string_view Character, std::string_view Motio
 	const std::string Name = MotionAsset(Character, Motion);
 	FBytes Data = ReadAsset(Name);
 	const FPath Path = OverridePath(Name);
+
 	if (Factor == 1.0)
 	{
 		const FValue Original = FMotion::Inspect(Data).ToValue();
@@ -169,8 +177,11 @@ static std::vector<FPath> FindSteamLibraries()
 {
 	std::wstring Root(32768, L'\0');
 	DWORD Length = static_cast<DWORD>(Root.size() * sizeof(wchar_t));
-	if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ,
-		nullptr, Root.data(), &Length) != ERROR_SUCCESS || Length <= sizeof(wchar_t))
+
+	if (RegGetValueW(
+			HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, Root.data(), &Length) !=
+			ERROR_SUCCESS ||
+		Length <= sizeof(wchar_t))
 	{
 		return {};
 	}
@@ -182,15 +193,19 @@ static std::vector<FPath> FindSteamLibraries()
 		const FBytes Bytes = FFiles::ReadBytes(Libraries.front() / "steamapps/libraryfolders.vdf", 4 * 1024 * 1024);
 		const std::string Vdf(Bytes.begin(), Bytes.end());
 		static const std::regex Paths(R"VDF("path"\s+"([^"]+)")VDF");
+
 		for (std::sregex_iterator Match(Vdf.begin(), Vdf.end(), Paths); Match != std::sregex_iterator(); ++Match)
 		{
 			std::string Path = (*Match)[1].str();
-			for (size_t Position = Path.find("\\\\"); Position != std::string::npos; Position = Path.find("\\\\", Position + 1))
+
+			for (size_t Position = Path.find("\\\\"); Position != std::string::npos;
+				Position = Path.find("\\\\", Position + 1))
 			{
 				Path.erase(Position, 1);
 			}
 
 			const FPath Library = FFiles::FromUtf8(Path).make_preferred();
+
 			if (std::ranges::find(Libraries, Library) == Libraries.end())
 			{
 				Libraries.push_back(Library);
@@ -216,8 +231,10 @@ static std::string MotionAsset(std::string_view Character, std::string_view Moti
 {
 	const std::string CharacterId = NormalizeMotionId(Character);
 	const std::string MotionId = NormalizeMotionId(Motion);
-	if (CharacterId.size() != 6 || !CharacterId.starts_with("pl") || CharacterId.find_first_not_of("0123456789", 2) != std::string::npos ||
-		MotionId.size() != 4 || MotionId.find_first_not_of("0123456789abcdef") != std::string::npos)
+
+	if (CharacterId.size() != 6 || !CharacterId.starts_with("pl") ||
+		CharacterId.find_first_not_of("0123456789", 2) != std::string::npos || MotionId.size() != 4 ||
+		MotionId.find_first_not_of("0123456789abcdef") != std::string::npos)
 	{
 		throw std::runtime_error("Invalid character or motion identifier.");
 	}
@@ -228,12 +245,14 @@ static std::string MotionAsset(std::string_view Character, std::string_view Moti
 static std::string NormalizeMotionId(std::string_view Value)
 {
 	const size_t First = Value.find_first_not_of(" \t\r\n");
+
 	if (First == std::string_view::npos)
 	{
 		return {};
 	}
 
 	std::string Result(Value.substr(First, Value.find_last_not_of(" \t\r\n") - First + 1));
+
 	for (char& Character : Result)
 	{
 		if (Character >= 'A' && Character <= 'Z')
@@ -248,6 +267,7 @@ static std::string NormalizeMotionId(std::string_view Value)
 static FPath ReadEnvironmentPath(const wchar_t* Name)
 {
 	const DWORD Length = GetEnvironmentVariableW(Name, nullptr, 0);
+
 	if (!Length)
 	{
 		return {};
@@ -255,6 +275,7 @@ static FPath ReadEnvironmentPath(const wchar_t* Name)
 
 	std::wstring Value(Length, L'\0');
 	const DWORD Written = GetEnvironmentVariableW(Name, Value.data(), Length);
+
 	if (!Written || Written >= Length)
 	{
 		return {};

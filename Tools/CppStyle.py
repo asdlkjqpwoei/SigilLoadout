@@ -1,0 +1,163 @@
+"""Project-owned text and C++ checks. Never edit sources during inspection."""
+import collections
+import re
+import subprocess
+from pathlib import Path
+from ast_grep_py import SgRoot
+
+def Kind(Node):
+    return Node.kind() if Node else ""
+
+def HasAuto(Node):
+    if Node.kind() == "auto":
+        return True
+
+    return not Node.is_leaf() and any(HasAuto(Child) for Child in Node.children())
+
+def InspectCpp(Name, Source, Errors, Review):
+    Tree = SgRoot(Source, "cpp").root()
+    Lines = Source.splitlines()
+
+    def Flag(Node, Rule, Manual=False):
+        Target = Review if Manual else Errors
+        Target.append({"file": Name, "line": Node.range().start.line + 1, "rule": Rule})
+
+    if HasAuto(Tree):
+        Flag(Tree, "explicit-type")
+
+    for Node in Tree.find_all(kind="lambda_expression"):
+        Flag(Node, "named-callback")
+
+    for Node in Tree.find_all(kind="ERROR"):
+        Flag(Node, "parser-recovery", True)
+
+    for Node in Tree.find_all(kind="namespace_definition"):
+        Flag(Node, "framework-or-linkage", True)
+
+    for Control in ("if_statement", "for_statement", "for_range_loop"):
+        for Node in Tree.find_all(kind=Control):
+            Body = Node.field("consequence" if Control == "if_statement" else "body")
+
+            if Body and Kind(Body) != "compound_statement":
+                Flag(Node, "braces")
+
+            Alternative = Node.field("alternative")
+
+            if Alternative:
+                Items = [Item for Item in Alternative.named_children() if Item.kind() != "comment"]
+
+                if Items and Kind(Items[-1]) not in ("if_statement", "compound_statement"):
+                    Flag(Alternative, "else-braces")
+
+    for Block in Tree.find_all(kind="compound_statement"):
+        Children = [Node for Node in Block.named_children() if Node.kind() != "comment"]
+
+        for Left, Right in zip(Children, Children[1:]):
+            if {Kind(Left), Kind(Right)} & {"if_statement", "for_statement", "for_range_loop"}:
+                if Left.range().end.line + 1 == Right.range().start.line and not Kind(Right).startswith("preproc"):
+                    Flag(Right, "control-gap")
+
+    for Node in Tree.find_all(kind="class_specifier"):
+        Body = Node.field("body")
+
+        if not Body:
+            continue
+
+        Access = "private"
+        LastName = None
+        Level = len(Lines[Body.range().start.line]) - len(Lines[Body.range().start.line].lstrip("\t"))
+
+        for Member in Body.named_children():
+            if Member.kind() == "access_specifier":
+                Access = Member.text().strip().rstrip(":")
+                LastName = None
+
+                if not Lines[Member.range().start.line].startswith("\t" * (Level + 1) + Access):
+                    Flag(Member, "access-indent")
+
+                continue
+
+            if Member.kind() == "template_declaration":
+                Member = next((Item for Item in Member.named_children() if Item.kind() in
+                              ("function_definition", "declaration", "field_declaration")), Member)
+
+            if Member.kind() not in ("field_declaration", "function_definition", "declaration"):
+                continue
+
+            Decl = Member.field("declarator")
+            Function = Member.kind() == "function_definition" or (Decl and
+                       (Kind(Decl) == "function_declarator" or Decl.find(kind="function_declarator") is not None))
+
+            if Function and re.search(r"\(\s*\*\s*\w+\s*\)\s*\(", Member.text()):
+                Function = False
+
+            if Function and Access == "private":
+                Flag(Member, "private-method")
+            elif not Function and Decl and Access == "public":
+                Flag(Member, "public-field")
+
+            if not Lines[Member.range().start.line].startswith("\t" * (Level + 2)):
+                Flag(Member, "member-indent")
+
+            if Kind(Decl) == "function_declarator" and Kind(Decl.field("declarator")) == "field_identifier":
+                Current = Decl.field("declarator").text().casefold()
+
+                if LastName and PreviousLine + 1 == Member.range().start.line and Current < LastName:
+                    Flag(Member, "review-group-order", True)
+
+                LastName = Current
+                PreviousLine = Member.range().end.line
+            else:
+                LastName = None
+
+def InspectSources(Root, Profile, Files, Formatter):
+    Errors = []
+    Review = []
+    Count = 0
+    TextCount = 0
+    Extensions = {".cpp", ".h", ".hh", ".hpp", ".cc", ".inl", ".cxx", ".ixx"}
+    Skip = {Item.casefold() for Item in Profile["ExcludeRoots"]}
+    Extras = [Path(File) for File in ["Notice.md"] if (Root / File).is_file()]
+    Extras.extend(Item.relative_to(Root) for Item in (Root / "docs").rglob("*") if Item.is_file())
+
+    for Item in sorted(set(Files + Extras)):
+        if Item.parts[0].casefold() in Skip or Item.suffix.lower() in {".ico", ".png", ".jpg", ".zip", ".woff", ".woff2", ".ttf", ".bmp"}:
+            continue
+
+        File = Root / Item
+        Name = Item.as_posix()
+        Data = File.read_bytes()
+
+        if b"\x00" in Data and Item.suffix.lower() not in Extensions | {".md", ".json", ".yaml", ".xml", ".txt", ".bat", ".py"}:
+            continue
+
+        TextCount += 1
+
+        try:
+            Text = Data.decode("utf-8")
+            Residue = Data.replace(b"\r\n", b"")
+            Valid = not Text.startswith("\ufeff") and b"\n" not in Residue and b"\r" not in Residue
+            Valid = Valid and (not Data or Data.endswith(b"\r\n")) and "\x00" not in Text
+        except UnicodeError:
+            Valid = False
+
+        if not Valid:
+            Errors.append({"file": Name, "rule": "utf8-no-bom-crlf"})
+            continue
+
+        if Item.suffix.lower() not in Extensions:
+            continue
+
+        Count += 1
+        Result = subprocess.run([Formatter, "--dry-run", "--Werror", "--ferror-limit=1", File], capture_output=True)
+
+        if Result.returncode:
+            Errors.append({"file": Name, "rule": "clang-format", "message": Result.stderr.decode("utf-8", "replace")[:230]})
+
+        InspectCpp(Name, Text.replace("\r\n", "\n"), Errors, Review)
+
+    if not Count:
+        Errors.append({"rule": "missing-cpp"})
+
+    return {"files": TextCount, "cpp": Count, "errors": Errors, "review": Review,
+            "reviewCounts": dict(collections.Counter(Item["rule"] for Item in Review))}

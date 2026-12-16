@@ -13,7 +13,7 @@ int wmain(int Count, wchar_t** Arguments)
 	if (Count != 4 && (Count != 7 || std::wstring_view(Arguments[1]) != L"ui"))
 	{
 		std::cerr << "Usage: PrepareAssets <upstream assets> <presentation sources> <output assets>\n"
-			"       PrepareAssets ui <frontend source> <presentation sources> <packages> <work> <output>\n";
+					 "       PrepareAssets ui <frontend source> <presentation sources> <packages> <work> <output>\n";
 		return 2;
 	}
 
@@ -45,16 +45,21 @@ static void ApplyMasteryDescriptions(FValue& Text, const FValue& Characters, con
 		{
 			const std::string& Hash = Tree.at("hash").get_ref<const std::string&>();
 			size_t Index = Tree.at("rows").size();
+
 			for (const FValue& Tier : Tree.at("skills"))
 			{
 				for (const FValue& Row : Tier.at("rows"))
 				{
-					const FValue::const_iterator Description = Descriptions.find(Row.at("hash").get_ref<const std::string&>());
+					const FValue::const_iterator Description =
+						Descriptions.find(Row.at("hash").get_ref<const std::string&>());
+
 					if (Description != Descriptions.end())
 					{
-						for (FValue::const_iterator Locale = Description->begin(); Locale != Description->end(); ++Locale)
+						for (FValue::const_iterator Locale = Description->begin(); Locale != Description->end();
+							++Locale)
 						{
 							const FValue::iterator Catalog = Text.find(Locale.key());
+
 							if (Catalog != Text.end() && Catalog->contains(Hash))
 							{
 								Catalog->at(Hash).at("rows")[Index] = Locale.value();
@@ -77,7 +82,8 @@ static void PrepareAssets(const FPath& Source, const FPath& Integration, const F
 	Localized.erase("skillboard.descriptions");
 	const FPath MasteryCatalog = Source / "skillboard.json";
 	std::filesystem::create_directories(Output);
-	std::filesystem::copy_file(Integration / "MasteryRules.yaml", Output / "mastery_rules.yaml",
+	std::filesystem::copy_file(Integration / "MasteryRules.yaml",
+		Output / "mastery_rules.yaml",
 		std::filesystem::copy_options::overwrite_existing);
 
 	for (const std::filesystem::directory_entry& Entry : std::filesystem::directory_iterator(Source))
@@ -91,13 +97,15 @@ static void PrepareAssets(const FPath& Source, const FPath& Integration, const F
 		FValue Data = FFiles::ReadDocument(Entry.path());
 		RenameCaptains(Name, Data, Characters);
 		const FValue::iterator Translation = Localized.find(Name);
+
 		if (Translation != Localized.end())
 		{
 			Data.update(*Translation);
 			Localized.erase(Translation);
 		}
 
-		if (Name == "skillboard.lang" && !MasteryDescriptions.empty() && std::filesystem::is_regular_file(MasteryCatalog))
+		if (Name == "skillboard.lang" && !MasteryDescriptions.empty() &&
+			std::filesystem::is_regular_file(MasteryCatalog))
 		{
 			ApplyMasteryDescriptions(Data, FFiles::ReadDocument(MasteryCatalog), MasteryDescriptions);
 		}
@@ -128,6 +136,7 @@ static void RenameCaptains(std::string_view Name, FValue& Data, const FValue& Ch
 	if (Name == "sigils.chara")
 	{
 		const FValue& Djeeta = Characters.at("PL0100").at("hash");
+
 		for (FValue& Character : Data)
 		{
 			if (Character.at("hash") == Djeeta)
