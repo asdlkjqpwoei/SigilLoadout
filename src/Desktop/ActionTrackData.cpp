@@ -6,8 +6,8 @@
 
 struct FFlagColumn
 {
-		const char* Attribute;
-		const char* Key;
+	const char* Attribute;
+	const char* Key;
 };
 
 static constexpr std::array<std::string_view, 4> TrackKinds{"flags", "attack", "effect", "speed"};

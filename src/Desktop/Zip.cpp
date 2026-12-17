@@ -6,22 +6,22 @@
 
 struct FZipState
 {
-		mz_zip_archive Reader{};
-		HANDLE File = INVALID_HANDLE_VALUE;
-		bool Open = false;
+	mz_zip_archive Reader{};
+	HANDLE File = INVALID_HANDLE_VALUE;
+	bool Open = false;
 
-		~FZipState()
+	~FZipState()
+	{
+		if (Open)
 		{
-			if (Open)
-			{
-				mz_zip_reader_end(&Reader);
-			}
-
-			if (File != INVALID_HANDLE_VALUE)
-			{
-				CloseHandle(File);
-			}
+			mz_zip_reader_end(&Reader);
 		}
+
+		if (File != INVALID_HANDLE_VALUE)
+		{
+			CloseHandle(File);
+		}
+	}
 };
 
 static bool CompareZipEntries(const FZipEntry& Left, const FZipEntry& Right);

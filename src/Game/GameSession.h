@@ -15,25 +15,25 @@ using FCommitGameFiles = int(__cdecl*)();
 
 struct FGameFileAccess
 {
-		FReadGameFile Read = nullptr;
-		FReleaseGameFile Release = nullptr;
-		FStoreGameFile Store = nullptr;
-		FCommitGameFiles Commit = nullptr;
+	FReadGameFile Read = nullptr;
+	FReleaseGameFile Release = nullptr;
+	FStoreGameFile Store = nullptr;
+	FCommitGameFiles Commit = nullptr;
 
-		FBytes ReadEffective(const std::string& Name) const;
-		void Register(const std::string& Name, const FBytes& Bytes) const;
+	FBytes ReadEffective(const std::string& Name) const;
+	void Register(const std::string& Name, const FBytes& Bytes) const;
 };
 
 struct FTableState
 {
-		FBytes Baseline;
-		FBytes Desired;
-		FValue LastEdits;
-		std::vector<FTableEdit> PendingValues;
-		std::vector<FTableEdit> PriorValues;
-		std::optional<FTableEditKeys> EditorKeys;
-		bool Registered = false;
-		bool Pending = false;
+	FBytes Baseline;
+	FBytes Desired;
+	FValue LastEdits;
+	std::vector<FTableEdit> PendingValues;
+	std::vector<FTableEdit> PriorValues;
+	std::optional<FTableEditKeys> EditorKeys;
+	bool Registered = false;
+	bool Pending = false;
 };
 
 class FGameSession final

@@ -12,10 +12,10 @@
 
 struct FBxmElement
 {
-		uint16_t ChildCount;
-		uint16_t FirstChild;
-		uint16_t AttributeCount;
-		uint16_t FirstAttribute;
+	uint16_t ChildCount;
+	uint16_t FirstChild;
+	uint16_t AttributeCount;
+	uint16_t FirstAttribute;
 };
 
 class FBxmReader final

@@ -5,8 +5,8 @@
 
 struct FFsmAsset
 {
-		std::string Entry;
-		FPath Extracted;
+	std::string Entry;
+	FPath Extracted;
 };
 
 static std::string ElementString(const FMessagePack& Table, size_t Node);

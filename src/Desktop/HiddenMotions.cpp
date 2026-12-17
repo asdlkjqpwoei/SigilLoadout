@@ -7,9 +7,9 @@
 
 struct FMotionTrackFile
 {
-		FPath Path;
-		uint64_t Digest = 0;
-		size_t Size = 0;
+	FPath Path;
+	uint64_t Digest = 0;
+	size_t Size = 0;
 };
 
 using FMotionTracks = std::map<std::string, FMotionTrackFile, std::less<>>;

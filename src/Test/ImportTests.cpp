@@ -194,9 +194,9 @@ static void TestImport(FCommands& Commands, const FPath& Package, const FPath& C
 
 	struct FImportCase
 	{
-			const char* Filename;
-			const char* EditorName;
-			EStateFile Editor;
+		const char* Filename;
+		const char* EditorName;
+		EStateFile Editor;
 	};
 
 	const std::array<FImportCase, 2> BinaryTables{{

@@ -7,6 +7,8 @@ IndentWidth: 4
 ContinuationIndentWidth: 4
 ColumnLimit: 120
 NamespaceIndentation: All
+# Keep explicit access labels at +1 and their members at +2.
+# Pipeline.bat Indent restores +1 for members before the first label.
 IndentAccessModifiers: true
 BreakBeforeBraces: Allman
 AllowShortBlocksOnASingleLine: Never

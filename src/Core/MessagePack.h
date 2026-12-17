@@ -21,20 +21,20 @@ enum class EMessageType : uint8_t
 
 struct FMessageNode
 {
-		EMessageType Type;
-		uint8_t Tag;
-		size_t Start;
-		size_t Payload;
-		size_t Length;
-		// The first node after this subtree in the original ordering.
-		size_t Next;
-		size_t End;
+	EMessageType Type;
+	uint8_t Tag;
+	size_t Start;
+	size_t Payload;
+	size_t Length;
+	// The first node after this subtree in the original ordering.
+	size_t Next;
+	size_t End;
 };
 
 struct FMessageField
 {
-		std::string Path;
-		size_t Node;
+	std::string Path;
+	size_t Node;
 };
 
 class FMessagePack final

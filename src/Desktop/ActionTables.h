@@ -7,9 +7,9 @@
 
 struct FActionTrackSource
 {
-		std::string Character;
-		FPath Extracted;
-		const FArchive* Installed;
+	std::string Character;
+	FPath Extracted;
+	const FArchive* Installed;
 };
 
 class FActionTables final

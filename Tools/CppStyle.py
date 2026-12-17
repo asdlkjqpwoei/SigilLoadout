@@ -1,4 +1,4 @@
-"""Project-owned text and C++ checks. Never edit sources during inspection."""
+"""Project-owned text and C++ checks. Only the explicit Indent action may write sources."""
 import collections
 import re
 import subprocess
@@ -13,6 +13,47 @@ def HasAuto(Node):
         return True
 
     return not Node.is_leaf() and any(HasAuto(Child) for Child in Node.children())
+
+def ApplyMemberIndentation(Formatted):
+    # clang-format indents every record member twice with IndentAccessModifiers.
+    # Remove one tab per enclosing record until its first explicit access label.
+    Tree = SgRoot(Formatted, "cpp").root()
+    Lines = Formatted.splitlines(keepends=True)
+    Depth = collections.Counter()
+
+    for Body in Tree.find_all(kind="field_declaration_list"):
+        Stop = next((Item.range().start.line for Item in Body.named_children()
+                     if Item.kind() == "access_specifier"), Body.range().end.line)
+        Depth.update(range(Body.range().start.line + 1, Stop))
+
+    if not Depth:
+        return Formatted
+
+    # Never change the contents of multi-line literals or macro continuations.
+    for KindName in ("raw_string_literal", "string_literal", "char_literal", "preproc_def", "preproc_function_def"):
+        for Token in Tree.find_all(kind=KindName):
+            Span = Token.range()
+
+            Stop = Span.end.line + (1 if Span.end.column else 0)
+
+            for Index in range(Span.start.line + 1, Stop):
+                Depth.pop(Index, None)
+
+    for Index, Tabs in Depth.items():
+        if Lines[Index].startswith("\t" * Tabs):
+            Lines[Index] = Lines[Index][Tabs:]
+
+    return "".join(Lines)
+
+def CanRestoreIndentation(Text, Formatted, Expected):
+    if Text == Formatted:
+        return True
+
+    Original = Text.splitlines(keepends=True)
+    Baseline = Formatted.splitlines(keepends=True)
+    Adjusted = Expected.splitlines(keepends=True)
+    return len(Original) == len(Baseline) == len(Adjusted) and all(
+        Current in (Before, After) for Current, Before, After in zip(Original, Baseline, Adjusted))
 
 def InspectCpp(Name, Source, Errors, Review):
     Tree = SgRoot(Source, "cpp").root()
@@ -57,13 +98,9 @@ def InspectCpp(Name, Source, Errors, Review):
                 if Left.range().end.line + 1 == Right.range().start.line and not Kind(Right).startswith("preproc"):
                     Flag(Right, "control-gap")
 
-    for Node in Tree.find_all(kind="class_specifier"):
-        Body = Node.field("body")
-
-        if not Body:
-            continue
-
-        Access = "private"
+    for Body in Tree.find_all(kind="field_declaration_list"):
+        IsClass = Kind(Body.parent()) == "class_specifier"
+        Access = None
         LastName = None
         Level = len(Lines[Body.range().start.line]) - len(Lines[Body.range().start.line].lstrip("\t"))
 
@@ -75,6 +112,17 @@ def InspectCpp(Name, Source, Errors, Review):
                 if not Lines[Member.range().start.line].startswith("\t" * (Level + 1) + Access):
                     Flag(Member, "access-indent")
 
+                continue
+
+            if Member.kind() in ("template_declaration", "field_declaration", "function_definition", "declaration",
+                                 "alias_declaration", "type_definition", "using_declaration", "friend_declaration"):
+                Start = Member.range().start
+                Expected = Level + (2 if Access else 1)
+
+                if Lines[Start.line][:Start.column] != "\t" * Expected:
+                    Flag(Member, "member-indent")
+
+            if not IsClass:
                 continue
 
             if Member.kind() == "template_declaration":
@@ -91,13 +139,10 @@ def InspectCpp(Name, Source, Errors, Review):
             if Function and re.search(r"\(\s*\*\s*\w+\s*\)\s*\(", Member.text()):
                 Function = False
 
-            if Function and Access == "private":
+            if Function and Access in (None, "private"):
                 Flag(Member, "private-method")
             elif not Function and Decl and Access == "public":
                 Flag(Member, "public-field")
-
-            if not Lines[Member.range().start.line].startswith("\t" * (Level + 2)):
-                Flag(Member, "member-indent")
 
             if Kind(Decl) == "function_declarator" and Kind(Decl.field("declarator")) == "field_identifier":
                 Current = Decl.field("declarator").text().casefold()
@@ -110,7 +155,8 @@ def InspectCpp(Name, Source, Errors, Review):
             else:
                 LastName = None
 
-def InspectSources(Root, Profile, Files, Formatter):
+def InspectSources(Root, Profile, Files, Formatter, FixIndent=False):
+    Changed = []
     Errors = []
     Review = []
     Count = 0
@@ -149,15 +195,27 @@ def InspectSources(Root, Profile, Files, Formatter):
             continue
 
         Count += 1
-        Result = subprocess.run([Formatter, "--dry-run", "--Werror", "--ferror-limit=1", File], capture_output=True)
+        Result = subprocess.run([Formatter, "--Werror", File], capture_output=True)
 
         if Result.returncode:
             Errors.append({"file": Name, "rule": "clang-format", "message": Result.stderr.decode("utf-8", "replace")[:230]})
+        else:
+            Formatted = Result.stdout.decode("utf-8")
+            Expected = ApplyMemberIndentation(Formatted)
+
+            if Text != Expected:
+                # Only restore implicit member indentation. Leave unrelated formatting to the editor.
+                if FixIndent and CanRestoreIndentation(Text, Formatted, Expected) and File.read_bytes() == Data:
+                    File.write_bytes(Expected.encode("utf-8"))
+                    Text = Expected
+                    Changed.append(Name)
+                else:
+                    Errors.append({"file": Name, "rule": "member-indent" if Text == Formatted else "clang-format"})
 
         InspectCpp(Name, Text.replace("\r\n", "\n"), Errors, Review)
 
     if not Count:
         Errors.append({"rule": "missing-cpp"})
 
-    return {"files": TextCount, "cpp": Count, "errors": Errors, "review": Review,
+    return {"files": TextCount, "cpp": Count, "indented": Changed, "errors": Errors, "review": Review,
             "reviewCounts": dict(collections.Counter(Item["rule"] for Item in Review))}

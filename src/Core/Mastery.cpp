@@ -129,8 +129,8 @@ static constexpr std::array<uint8_t, 23> ProgressionMapLookup{
 
 struct FMasteryProgressionLayout
 {
-		uint32_t CurrentCharacterOffset;
-		uint32_t StatusMapOffset;
+	uint32_t CurrentCharacterOffset;
+	uint32_t StatusMapOffset;
 };
 
 static constexpr std::array<FMasteryProgressionLayout, 2> ProgressionLayouts{{{0x3230, 0xED738}, {0x3300, 0xEDA98}}};

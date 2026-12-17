@@ -9,10 +9,10 @@
 
 struct FAppliedActorMasteries
 {
-		uintptr_t Status = 0;
-		uint32_t Character = 0;
-		std::shared_ptr<const FMasterySelections> Source;
-		std::vector<FMasterySkill> Skills;
+	uintptr_t Status = 0;
+	uint32_t Character = 0;
+	std::shared_ptr<const FMasterySelections> Source;
+	std::vector<FMasterySkill> Skills;
 };
 
 class FMasteryRuntime final

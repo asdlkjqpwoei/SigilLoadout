@@ -7,19 +7,19 @@
 
 struct FMotionLayout
 {
-		size_t Header;
-		size_t Stride;
-		size_t ValueOffset;
-		bool Interpolated;
-		bool Half;
+	size_t Header;
+	size_t Stride;
+	size_t ValueOffset;
+	bool Interpolated;
+	bool Half;
 };
 
 struct FRootChannel
 {
-		size_t Axis;
-		size_t Base;
-		size_t Count;
-		uint8_t Type;
+	size_t Axis;
+	size_t Base;
+	size_t Count;
+	uint8_t Type;
 };
 
 // Both sampling and scaling use the same channel layout table.

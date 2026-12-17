@@ -9,28 +9,28 @@
 
 struct FArchiveVector
 {
-		size_t Offset;
-		size_t Count;
+	size_t Offset;
+	size_t Count;
 };
 
 struct FArchiveVolumeVersion
 {
-		DWORD Serial;
-		DWORD IndexHigh;
-		DWORD IndexLow;
-		DWORD TimeHigh;
-		DWORD TimeLow;
-		uint64_t Length;
+	DWORD Serial;
+	DWORD IndexHigh;
+	DWORD IndexLow;
+	DWORD TimeHigh;
+	DWORD TimeLow;
+	uint64_t Length;
 
-		bool operator==(const FArchiveVolumeVersion&) const = default;
+	bool operator==(const FArchiveVolumeVersion&) const = default;
 };
 
 struct FArchiveChunkCache
 {
-		std::mutex Lock;
-		FArchiveVolumeVersion Version{};
-		uint32_t Chunk = UINT32_MAX;
-		FBytes Bytes;
+	std::mutex Lock;
+	FArchiveVolumeVersion Version{};
+	uint32_t Chunk = UINT32_MAX;
+	FBytes Bytes;
 };
 
 static constexpr size_t MaxCachedChunkSize = 24 * 1024 * 1024;

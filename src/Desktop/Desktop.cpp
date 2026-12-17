@@ -46,14 +46,14 @@ static std::optional<RECT> WorkArea(HWND Window);
 
 struct FDesktopRequest
 {
-		FValue Command;
-		size_t Bytes;
+	FValue Command;
+	size_t Bytes;
 };
 
 struct FDesktopResponse
 {
-		winrt::hstring Payload;
-		winrt::hstring SaveError;
+	winrt::hstring Payload;
+	winrt::hstring SaveError;
 };
 
 static FValue ReadCommand(std::string_view Wire, FValue& Id)
@@ -177,7 +177,7 @@ class FDesktop final
 
 struct FWinUIApplication : winrt::Microsoft::UI::Xaml::ApplicationT<FWinUIApplication>
 {
-		void OnLaunched(const winrt::Microsoft::UI::Xaml::LaunchActivatedEventArgs& Arguments);
+	void OnLaunched(const winrt::Microsoft::UI::Xaml::LaunchActivatedEventArgs& Arguments);
 
 	private:
 		std::unique_ptr<FDesktop> Desktop;
@@ -784,9 +784,9 @@ static FPath PickPath(HWND Window, bool Table, std::string_view Language)
 {
 	struct FCaptions
 	{
-			const wchar_t* TableFilter;
-			const wchar_t* TableTitle;
-			const wchar_t* GameTitle;
+		const wchar_t* TableFilter;
+		const wchar_t* TableTitle;
+		const wchar_t* GameTitle;
 	};
 
 	static constexpr FCaptions English{

@@ -426,7 +426,7 @@ def Isolated(Full):
 
 def Main():
     Parser = argparse.ArgumentParser(description="Visual Studio C++ project pipeline")
-    Parser.add_argument("Action", choices=["Doctor", "Open", "Check", "Verify", "Package", "Audit"])
+    Parser.add_argument("Action", choices=["Doctor", "Open", "Check", "Indent", "Verify", "Package", "Audit"])
     Parser.add_argument("Config", nargs="?", choices=["Debug", "Release"])
     Options = Parser.parse_args()
 
@@ -443,8 +443,8 @@ def Main():
     try:
         Formatter = Doctor()
 
-        if Options.Action in ("Audit", "Check", "Package"):
-            Findings = InspectSources(Root, Profile, Inputs(), Formatter)
+        if Options.Action in ("Audit", "Check", "Indent", "Package"):
+            Findings = InspectSources(Root, Profile, Inputs(), Formatter, FixIndent=Options.Action == "Indent")
             Save(Report / "Style.json", Findings)
             Summary["style"] = {Key: Findings[Key] for Key in ("files", "cpp", "errors", "review")}
             Require(not Findings["errors"], f"Style errors. See {Report / 'Style.json'}")

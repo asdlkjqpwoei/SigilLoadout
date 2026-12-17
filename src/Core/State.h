@@ -20,29 +20,29 @@ enum class EStateFile
 
 struct FLoadoutSlot
 {
-		uint32_t Gem = 0;
-		uint32_t MainSkill = 0;
-		int MainLevel = 0;
-		uint32_t SubSkill = 0;
-		int SubLevel = 0;
+	uint32_t Gem = 0;
+	uint32_t MainSkill = 0;
+	int MainLevel = 0;
+	uint32_t SubSkill = 0;
+	int SubLevel = 0;
 
-		bool operator==(const FLoadoutSlot&) const = default;
+	bool operator==(const FLoadoutSlot&) const = default;
 };
 
 struct FExclusiveToggle
 {
-		uint32_t Character = 0;
-		uint32_t Skill = 0;
+	uint32_t Character = 0;
+	uint32_t Skill = 0;
 
-		bool operator==(const FExclusiveToggle&) const = default;
+	bool operator==(const FExclusiveToggle&) const = default;
 };
 
 struct FLoadout
 {
-		std::vector<FLoadoutSlot> Slots;
-		std::vector<FExclusiveToggle> DisabledExclusives;
+	std::vector<FLoadoutSlot> Slots;
+	std::vector<FExclusiveToggle> DisabledExclusives;
 
-		bool operator==(const FLoadout&) const = default;
+	bool operator==(const FLoadout&) const = default;
 };
 
 class FState final

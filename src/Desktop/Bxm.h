@@ -4,22 +4,22 @@
 
 struct FBxmAttribute
 {
-		std::string Name;
-		std::string Value;
+	std::string Name;
+	std::string Value;
 
-		bool operator==(const FBxmAttribute&) const = default;
+	bool operator==(const FBxmAttribute&) const = default;
 };
 
 struct FBxmNode
 {
-		std::string Name;
-		std::string Text;
-		std::vector<FBxmAttribute> Attributes;
-		std::vector<FBxmNode> Children;
+	std::string Name;
+	std::string Text;
+	std::vector<FBxmAttribute> Attributes;
+	std::vector<FBxmNode> Children;
 
-		bool operator==(const FBxmNode&) const = default;
+	bool operator==(const FBxmNode&) const = default;
 
-		std::string_view Attribute(std::string_view Key) const;
+	std::string_view Attribute(std::string_view Key) const;
 };
 
 class FBxm final

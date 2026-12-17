@@ -6,8 +6,8 @@
 
 struct FCharacterAction
 {
-		std::string Id;
-		size_t Node;
+	std::string Id;
+	size_t Node;
 };
 
 using FActionChanges = std::map<std::pair<std::string, std::string>, std::string>;
@@ -15,8 +15,8 @@ using FGlobalChanges = std::map<std::string, std::string, std::less<>>;
 
 struct FActionMessageEdits
 {
-		FValue Edits;
-		FBytes Output;
+	FValue Edits;
+	FBytes Output;
 };
 
 class FActionMessage final

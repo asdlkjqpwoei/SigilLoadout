@@ -6,10 +6,10 @@
 
 struct FMotionInfo
 {
-		std::array<double, 3> Delta{};
+	std::array<double, 3> Delta{};
 
-		double Length() const;
-		FValue ToValue() const;
+	double Length() const;
+	FValue ToValue() const;
 };
 
 class FMotion final

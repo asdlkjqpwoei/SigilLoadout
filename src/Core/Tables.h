@@ -19,39 +19,39 @@ using FTableEditKeys = std::set<uint32_t>;
 
 struct FTableSchema
 {
-		ETable Type;
-		std::string_view Name;
-		size_t RowSize;
-		size_t KeyOffset;
-		size_t ValueOffset;
-		EStateFile Editor;
-		std::string_view Catalog;
+	ETable Type;
+	std::string_view Name;
+	size_t RowSize;
+	size_t KeyOffset;
+	size_t ValueOffset;
+	EStateFile Editor;
+	std::string_view Catalog;
 
-		static const FTableSchema& ForEditor(EStateFile File);
-		static const FTableSchema& Get(ETable Table);
-		static std::span<const FTableSchema> Supported();
+	static const FTableSchema& ForEditor(EStateFile File);
+	static const FTableSchema& Get(ETable Table);
+	static std::span<const FTableSchema> Supported();
 
-		std::string ArchivePath() const;
-		bool IsEditableKey(uint64_t Key, const FTableEditKeys& Keys) const;
-		bool IsValueField(size_t Offset) const;
+	std::string ArchivePath() const;
+	bool IsEditableKey(uint64_t Key, const FTableEditKeys& Keys) const;
+	bool IsValueField(size_t Offset) const;
 };
 
 struct FTableEdit
 {
-		uint32_t Key = 0;
-		uint32_t Level = 0;
-		uint16_t Mask = 0;
-		std::array<float, 10> Values{};
+	uint32_t Key = 0;
+	uint32_t Level = 0;
+	uint16_t Mask = 0;
+	std::array<float, 10> Values{};
 
-		static FValue ExtractImported(const FTableSchema& Schema, const FValue& Delta);
-		static FValue FilterEdits(const FTableSchema& Schema, const FValue& Edits, const FTableEditKeys& Keys);
-		static FValue FilterImport(const FTableSchema& Schema, const FValue& Delta, const FTableEditKeys& Keys);
-		static FTableEditKeys LoadKeys(const FTableSchema& Schema, const FPath& Assets);
-		static FValue MergeImport(const FValue& Edits, const FValue& Previous, const FValue& Incoming, EStateFile File);
-		static bool MigrateLegacy(
-			const FTableSchema& Schema, FValue& Document, const FValue& Workspace, const FTableEditKeys& Keys);
+	static FValue ExtractImported(const FTableSchema& Schema, const FValue& Delta);
+	static FValue FilterEdits(const FTableSchema& Schema, const FValue& Edits, const FTableEditKeys& Keys);
+	static FValue FilterImport(const FTableSchema& Schema, const FValue& Delta, const FTableEditKeys& Keys);
+	static FTableEditKeys LoadKeys(const FTableSchema& Schema, const FPath& Assets);
+	static FValue MergeImport(const FValue& Edits, const FValue& Previous, const FValue& Incoming, EStateFile File);
+	static bool MigrateLegacy(
+		const FTableSchema& Schema, FValue& Document, const FValue& Workspace, const FTableEditKeys& Keys);
 
-		static std::vector<FTableEdit> Parse(const FValue& Edits, EStateFile File);
+	static std::vector<FTableEdit> Parse(const FValue& Edits, EStateFile File);
 };
 
 class FTable final

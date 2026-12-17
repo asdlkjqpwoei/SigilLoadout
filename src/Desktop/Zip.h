@@ -9,8 +9,8 @@ struct FZipState;
 
 struct FZipEntry
 {
-		std::string Name;
-		unsigned Number;
+	std::string Name;
+	unsigned Number;
 };
 
 class FZip final
