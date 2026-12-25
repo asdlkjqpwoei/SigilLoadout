@@ -364,30 +364,46 @@ static void AppendEscaped(std::string& Xml, std::string_view Value)
 	{
 		switch (Character)
 		{
-		case '&':
-			Xml += "&amp;";
-			break;
-		case '<':
-			Xml += "&lt;";
-			break;
-		case '>':
-			Xml += "&gt;";
-			break;
-		case '"':
-			Xml += "&quot;";
-			break;
-		case '\t':
-			Xml += "&#9;";
-			break;
-		case '\n':
-			Xml += "&#10;";
-			break;
-		case '\r':
-			Xml += "&#13;";
-			break;
-		default:
-			Xml.push_back(Character);
-			break;
+			case '&':
+			{
+				Xml += "&amp;";
+				break;
+			}
+			case '<':
+			{
+				Xml += "&lt;";
+				break;
+			}
+			case '>':
+			{
+				Xml += "&gt;";
+				break;
+			}
+			case '"':
+			{
+				Xml += "&quot;";
+				break;
+			}
+			case '\t':
+			{
+				Xml += "&#9;";
+				break;
+			}
+			case '\n':
+			{
+				Xml += "&#10;";
+				break;
+			}
+			case '\r':
+			{
+				Xml += "&#13;";
+				break;
+			}
+			default:
+			{
+				Xml.push_back(Character);
+				break;
+			}
 		}
 	}
 }

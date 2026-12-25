@@ -18,30 +18,54 @@ std::string_view FState::FileStem(EStateFile File)
 {
 	switch (File)
 	{
-	case EStateFile::Loadout:
-		return "loadout";
-	case EStateFile::SigilEdits:
-		return "sigiledits";
-	case EStateFile::LimitBonus:
-		return "limit_bonus";
-	case EStateFile::Skillboard:
-		return "skillboard";
-	case EStateFile::LegacyImports:
-		return "imported_tables";
-	case EStateFile::ExtraMasteries:
-		return "extra_masteries";
-	case EStateFile::ActionEdits:
-		return "action_edits";
-	case EStateFile::ActionSettings:
-		return "actions";
-	case EStateFile::GameSettings:
-		return "game";
-	case EStateFile::GlobalParamEdits:
-		return "globalparam_edits";
-	case EStateFile::TrackEdits:
-		return "track_edits";
-	case EStateFile::Count:
-		break;
+		case EStateFile::Loadout:
+		{
+			return "loadout";
+		}
+		case EStateFile::SigilEdits:
+		{
+			return "sigiledits";
+		}
+		case EStateFile::LimitBonus:
+		{
+			return "limit_bonus";
+		}
+		case EStateFile::Skillboard:
+		{
+			return "skillboard";
+		}
+		case EStateFile::LegacyImports:
+		{
+			return "imported_tables";
+		}
+		case EStateFile::ExtraMasteries:
+		{
+			return "extra_masteries";
+		}
+		case EStateFile::ActionEdits:
+		{
+			return "action_edits";
+		}
+		case EStateFile::ActionSettings:
+		{
+			return "actions";
+		}
+		case EStateFile::GameSettings:
+		{
+			return "game";
+		}
+		case EStateFile::GlobalParamEdits:
+		{
+			return "globalparam_edits";
+		}
+		case EStateFile::TrackEdits:
+		{
+			return "track_edits";
+		}
+		case EStateFile::Count:
+		{
+			break;
+		}
 	}
 
 	throw std::logic_error("Unknown state file.");
@@ -51,23 +75,54 @@ FValue FState::Default(EStateFile File)
 {
 	switch (File)
 	{
-	case EStateFile::Loadout:
-		return {{"lang", ""}, {"slots", FValue::array()}};
-	case EStateFile::SigilEdits:
-	case EStateFile::LimitBonus:
-	case EStateFile::Skillboard:
-	case EStateFile::ActionEdits:
-	case EStateFile::GlobalParamEdits:
-	case EStateFile::TrackEdits:
-		return {{"edits", FValue::array()}};
-	case EStateFile::ActionSettings:
-	case EStateFile::GameSettings:
-	case EStateFile::LegacyImports:
-		return FValue::object();
-	case EStateFile::ExtraMasteries:
-		return {{"characters", FValue::object()}};
-	case EStateFile::Count:
-		break;
+		case EStateFile::Loadout:
+		{
+			return {{"lang", ""}, {"slots", FValue::array()}};
+		}
+		case EStateFile::SigilEdits:
+		{
+			return {{"edits", FValue::array()}};
+		}
+		case EStateFile::LimitBonus:
+		{
+			return {{"edits", FValue::array()}};
+		}
+		case EStateFile::Skillboard:
+		{
+			return {{"edits", FValue::array()}};
+		}
+		case EStateFile::ActionEdits:
+		{
+			return {{"edits", FValue::array()}};
+		}
+		case EStateFile::GlobalParamEdits:
+		{
+			return {{"edits", FValue::array()}};
+		}
+		case EStateFile::TrackEdits:
+		{
+			return {{"edits", FValue::array()}};
+		}
+		case EStateFile::ActionSettings:
+		{
+			return FValue::object();
+		}
+		case EStateFile::GameSettings:
+		{
+			return FValue::object();
+		}
+		case EStateFile::LegacyImports:
+		{
+			return FValue::object();
+		}
+		case EStateFile::ExtraMasteries:
+		{
+			return {{"characters", FValue::object()}};
+		}
+		case EStateFile::Count:
+		{
+			break;
+		}
 	}
 
 	throw std::logic_error("Unknown state file.");

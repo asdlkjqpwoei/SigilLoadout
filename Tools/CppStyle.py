@@ -55,6 +55,45 @@ def CanRestoreIndentation(Text, Formatted, Expected):
     return len(Original) == len(Baseline) == len(Adjusted) and all(
         Current in (Before, After) for Current, Before, After in zip(Original, Baseline, Adjusted))
 
+def CaseBlock(Case):
+    Value = Case.field("value")
+    Items = [Item for Item in Case.named_children() if Item != Value and Kind(Item) != "comment"]
+
+    if len(Items) == 1 and Kind(Items[0]) == "compound_statement":
+        return Items[0]
+
+    return None
+
+def ExitsCase(Node):
+    if Kind(Node) in ("break_statement", "return_statement", "throw_statement", "continue_statement",
+                      "co_return_statement"):
+        return True
+
+    if Kind(Node) in ("compound_statement", "else_clause"):
+        Items = [Item for Item in Node.named_children() if Kind(Item) != "comment"]
+        return bool(Items) and ExitsCase(Items[-1])
+
+    if Kind(Node) == "if_statement":
+        return ExitsCase(Node.field("consequence")) and ExitsCase(Node.field("alternative"))
+
+    if Kind(Node) == "switch_statement":
+        # Even a conditional break targeting this nested switch can reach the next outer case.
+        Body = Node.field("body")
+
+        if Kind(Body) != "compound_statement":
+            return False
+
+        Targets = {"switch_statement", "for_statement", "for_range_loop", "while_statement", "do_statement"}
+
+        for Jump in Body.find_all(kind="break_statement"):
+            if next((Parent for Parent in Jump.ancestors() if Kind(Parent) in Targets), None) == Node:
+                return False
+
+        Cases = [Item for Item in Body.named_children() if Kind(Item) == "case_statement"]
+        return any(Case.field("value") is None for Case in Cases) and all(ExitsCase(CaseBlock(Case)) for Case in Cases)
+
+    return False
+
 def InspectCpp(Name, Source, Errors, Review):
     Tree = SgRoot(Source, "cpp").root()
     Lines = Source.splitlines()
@@ -75,6 +114,18 @@ def InspectCpp(Name, Source, Errors, Review):
     for Node in Tree.find_all(kind="namespace_definition"):
         Flag(Node, "framework-or-linkage", True)
 
+    for Switch in Tree.find_all(kind="switch_statement"):
+        if Kind(Switch.field("body")) != "compound_statement":
+            Flag(Switch, "switch-braces")
+
+    for Case in Tree.find_all(kind="case_statement"):
+        Block = CaseBlock(Case)
+
+        if not Block:
+            Flag(Case, "case-braces")
+        elif not ExitsCase(Block):
+            Flag(Case, "case-exit")
+
     for Control in ("if_statement", "for_statement", "for_range_loop"):
         for Node in Tree.find_all(kind=Control):
             Body = Node.field("consequence" if Control == "if_statement" else "body")
@@ -94,6 +145,10 @@ def InspectCpp(Name, Source, Errors, Review):
         Children = [Node for Node in Block.named_children() if Node.kind() != "comment"]
 
         for Left, Right in zip(Children, Children[1:]):
+            if Kind(Left) == Kind(Right) == "case_statement":
+                if Right.range().start.line > Left.range().end.line + 1 and not Lines[Left.range().end.line + 1].strip():
+                    Flag(Right, "case-gap")
+
             if {Kind(Left), Kind(Right)} & {"if_statement", "for_statement", "for_range_loop"}:
                 if Left.range().end.line + 1 == Right.range().start.line and not Kind(Right).startswith("preproc"):
                     Flag(Right, "control-gap")

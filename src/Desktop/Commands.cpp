@@ -571,13 +571,21 @@ static const char* ImportEditor(ETable Table)
 {
 	switch (Table)
 	{
-	case ETable::LimitBonus:
-		return "limitBonus";
-	case ETable::SigilStatus:
-		return "sigilEditor";
-	case ETable::SkillboardActions:
-		return "skillboard";
-	default:
-		return nullptr;
+		case ETable::LimitBonus:
+		{
+			return "limitBonus";
+		}
+		case ETable::SigilStatus:
+		{
+			return "sigilEditor";
+		}
+		case ETable::SkillboardActions:
+		{
+			return "skillboard";
+		}
+		default:
+		{
+			return nullptr;
+		}
 	}
 }

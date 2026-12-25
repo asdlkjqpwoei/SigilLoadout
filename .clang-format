@@ -11,6 +11,9 @@ NamespaceIndentation: All
 # Pipeline.bat Indent restores +1 for members before the first label.
 IndentAccessModifiers: true
 BreakBeforeBraces: Allman
+IndentCaseLabels: true
+IndentCaseBlocks: false
+AllowShortCaseLabelsOnASingleLine: false
 AllowShortBlocksOnASingleLine: Never
 AllowShortFunctionsOnASingleLine: InlineOnly
 AllowShortIfStatementsOnASingleLine: Never

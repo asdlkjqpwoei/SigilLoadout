@@ -6,6 +6,7 @@
 
 static void AppendNumber(FBytes& Output, uint64_t Number, size_t Width);
 static void EncodeString(std::string_view Value, uint8_t OriginalTag, FBytes& Output);
+static std::string FormatBinaryText(const FMessageNode& Node, const FBytes& Bytes);
 static std::string JoinFieldPath(std::string_view Path, std::string_view Name);
 
 FMessagePack::FMessagePack(FBytes Bytes) : Bytes(std::move(Bytes))
@@ -114,76 +115,71 @@ std::string FMessagePack::Text(size_t Index) const
 	const FMessageNode& Node = GetNode(Index);
 	switch (Node.Type)
 	{
-	case EMessageType::Array:
-		return "[]";
-	case EMessageType::Binary:
-	case EMessageType::Extension:
-	{
-		static constexpr char Hex[] = "0123456789abcdef";
-		std::string Result = "0x";
-		Result.reserve(Node.Length * 2 + 4);
-
-		if (Node.Type == EMessageType::Extension)
+		case EMessageType::Array:
 		{
-			Result.push_back(Hex[Node.Tag >> 4]);
-			Result.push_back(Hex[Node.Tag & 15]);
+			return "[]";
 		}
-
-		for (size_t Offset = 0; Offset < Node.Length; ++Offset)
+		case EMessageType::Binary:
 		{
-			const uint8_t Byte = Bytes[Node.Payload + Offset];
-			Result.push_back(Hex[Byte >> 4]);
-			Result.push_back(Hex[Byte & 15]);
+			return FormatBinaryText(Node, Bytes);
 		}
-
-		return Result;
-	}
-
-	case EMessageType::Boolean:
-		return Node.Tag == 0xc3 ? "true" : "false";
-	case EMessageType::Float:
-	{
-		const uint64_t Bits = ReadNumber(Node.Payload, Node.Length);
-		const double Number =
-			Node.Length == 4 ? std::bit_cast<float>(static_cast<uint32_t>(Bits)) : std::bit_cast<double>(Bits);
-
-		if (std::isnan(Number))
+		case EMessageType::Extension:
 		{
-			return "NaN";
+			return FormatBinaryText(Node, Bytes);
 		}
-
-		if (std::isinf(Number))
+		case EMessageType::Boolean:
 		{
-			return Number < 0 ? "-Inf" : "+Inf";
+			return Node.Tag == 0xc3 ? "true" : "false";
 		}
-
-		char Buffer[64]{};
-		const std::to_chars_result Format = Node.Length == 4
-			? std::to_chars(Buffer, Buffer + sizeof(Buffer), std::bit_cast<float>(static_cast<uint32_t>(Bits)))
-			: std::to_chars(Buffer, Buffer + sizeof(Buffer), std::bit_cast<double>(Bits));
-		return std::string(Buffer, Format.ptr);
-	}
-
-	case EMessageType::Map:
-		return "{}";
-	case EMessageType::Nil:
-		return "null";
-	case EMessageType::Signed:
-	{
-		if (Node.Length == 0)
+		case EMessageType::Float:
 		{
-			return std::to_string(static_cast<int8_t>(Node.Tag));
+			const uint64_t Bits = ReadNumber(Node.Payload, Node.Length);
+			const double Number =
+				Node.Length == 4 ? std::bit_cast<float>(static_cast<uint32_t>(Bits)) : std::bit_cast<double>(Bits);
+
+			if (std::isnan(Number))
+			{
+				return "NaN";
+			}
+
+			if (std::isinf(Number))
+			{
+				return Number < 0 ? "-Inf" : "+Inf";
+			}
+
+			char Buffer[64]{};
+			const std::to_chars_result Format = Node.Length == 4
+				? std::to_chars(Buffer, Buffer + sizeof(Buffer), std::bit_cast<float>(static_cast<uint32_t>(Bits)))
+				: std::to_chars(Buffer, Buffer + sizeof(Buffer), std::bit_cast<double>(Bits));
+			return std::string(Buffer, Format.ptr);
 		}
+		case EMessageType::Map:
+		{
+			return "{}";
+		}
+		case EMessageType::Nil:
+		{
+			return "null";
+		}
+		case EMessageType::Signed:
+		{
+			if (Node.Length == 0)
+			{
+				return std::to_string(static_cast<int8_t>(Node.Tag));
+			}
 
-		const uint64_t Bits = ReadNumber(Node.Payload, Node.Length);
-		const unsigned Shift = static_cast<unsigned>((8 - Node.Length) * 8);
-		return std::to_string(std::bit_cast<int64_t>(Bits << Shift) >> Shift);
-	}
-
-	case EMessageType::String:
-		return std::string(reinterpret_cast<const char*>(Bytes.data() + Node.Payload), Node.Length);
-	case EMessageType::Unsigned:
-		return std::to_string(Node.Length == 0 ? Node.Tag : ReadNumber(Node.Payload, Node.Length));
+			const uint64_t Bits = ReadNumber(Node.Payload, Node.Length);
+			const unsigned Shift = static_cast<unsigned>((8 - Node.Length) * 8);
+			return std::to_string(std::bit_cast<int64_t>(Bits << Shift) >> Shift);
+		}
+		case EMessageType::String:
+		{
+			return std::string(reinterpret_cast<const char*>(Bytes.data() + Node.Payload), Node.Length);
+		}
+		case EMessageType::Unsigned:
+		{
+			return std::to_string(Node.Length == 0 ? Node.Tag : ReadNumber(Node.Payload, Node.Length));
+		}
 	}
 
 	throw std::runtime_error("Unsupported MessagePack field type.");
@@ -264,63 +260,192 @@ void FMessagePack::AddNode(size_t& Position, unsigned Depth)
 	{
 		switch (Tag)
 		{
-		case 0xc0:
-			break;
-		case 0xc2:
-		case 0xc3:
-			Type = EMessageType::Boolean;
-			break;
-		case 0xc4:
-		case 0xc5:
-		case 0xc6:
-			Type = EMessageType::Binary;
-			LengthWidth = size_t(1) << (Tag - 0xc4);
-			break;
-		case 0xc7:
-		case 0xc8:
-		case 0xc9:
-			Type = EMessageType::Extension;
-			LengthWidth = size_t(1) << (Tag - 0xc7);
-			break;
-		case 0xca:
-		case 0xcb:
-			Type = EMessageType::Float;
-			Length = Tag == 0xca ? 4 : 8;
-			break;
-		case 0xcc:
-		case 0xcd:
-		case 0xce:
-		case 0xcf:
-		case 0xd0:
-		case 0xd1:
-		case 0xd2:
-		case 0xd3:
-			Type = Tag >= 0xd0 ? EMessageType::Signed : EMessageType::Unsigned;
-			Length = size_t(1) << (Tag & 3u);
-			break;
-		case 0xd4:
-		case 0xd5:
-		case 0xd6:
-		case 0xd7:
-		case 0xd8:
-			Type = EMessageType::Extension;
-			Length = (size_t(1) << (Tag - 0xd4)) + 1;
-			break;
-		case 0xd9:
-		case 0xda:
-		case 0xdb:
-			Type = EMessageType::String;
-			LengthWidth = size_t(1) << (Tag - 0xd9);
-			break;
-		case 0xdc:
-		case 0xdd:
-		case 0xde:
-		case 0xdf:
-			Type = Tag < 0xde ? EMessageType::Array : EMessageType::Map;
-			LengthWidth = (Tag & 1u) ? 4 : 2;
-			break;
-		default:
-			throw std::runtime_error("Unsupported MessagePack value prefix.");
+			case 0xc0:
+			{
+				break;
+			}
+			case 0xc2:
+			{
+				Type = EMessageType::Boolean;
+				break;
+			}
+			case 0xc3:
+			{
+				Type = EMessageType::Boolean;
+				break;
+			}
+			case 0xc4:
+			{
+				Type = EMessageType::Binary;
+				LengthWidth = 1;
+				break;
+			}
+			case 0xc5:
+			{
+				Type = EMessageType::Binary;
+				LengthWidth = 2;
+				break;
+			}
+			case 0xc6:
+			{
+				Type = EMessageType::Binary;
+				LengthWidth = 4;
+				break;
+			}
+			case 0xc7:
+			{
+				Type = EMessageType::Extension;
+				LengthWidth = 1;
+				break;
+			}
+			case 0xc8:
+			{
+				Type = EMessageType::Extension;
+				LengthWidth = 2;
+				break;
+			}
+			case 0xc9:
+			{
+				Type = EMessageType::Extension;
+				LengthWidth = 4;
+				break;
+			}
+			case 0xca:
+			{
+				Type = EMessageType::Float;
+				Length = 4;
+				break;
+			}
+			case 0xcb:
+			{
+				Type = EMessageType::Float;
+				Length = 8;
+				break;
+			}
+			case 0xcc:
+			{
+				Type = EMessageType::Unsigned;
+				Length = 1;
+				break;
+			}
+			case 0xcd:
+			{
+				Type = EMessageType::Unsigned;
+				Length = 2;
+				break;
+			}
+			case 0xce:
+			{
+				Type = EMessageType::Unsigned;
+				Length = 4;
+				break;
+			}
+			case 0xcf:
+			{
+				Type = EMessageType::Unsigned;
+				Length = 8;
+				break;
+			}
+			case 0xd0:
+			{
+				Type = EMessageType::Signed;
+				Length = 1;
+				break;
+			}
+			case 0xd1:
+			{
+				Type = EMessageType::Signed;
+				Length = 2;
+				break;
+			}
+			case 0xd2:
+			{
+				Type = EMessageType::Signed;
+				Length = 4;
+				break;
+			}
+			case 0xd3:
+			{
+				Type = EMessageType::Signed;
+				Length = 8;
+				break;
+			}
+			case 0xd4:
+			{
+				Type = EMessageType::Extension;
+				Length = 2;
+				break;
+			}
+			case 0xd5:
+			{
+				Type = EMessageType::Extension;
+				Length = 3;
+				break;
+			}
+			case 0xd6:
+			{
+				Type = EMessageType::Extension;
+				Length = 5;
+				break;
+			}
+			case 0xd7:
+			{
+				Type = EMessageType::Extension;
+				Length = 9;
+				break;
+			}
+			case 0xd8:
+			{
+				Type = EMessageType::Extension;
+				Length = 17;
+				break;
+			}
+			case 0xd9:
+			{
+				Type = EMessageType::String;
+				LengthWidth = 1;
+				break;
+			}
+			case 0xda:
+			{
+				Type = EMessageType::String;
+				LengthWidth = 2;
+				break;
+			}
+			case 0xdb:
+			{
+				Type = EMessageType::String;
+				LengthWidth = 4;
+				break;
+			}
+			case 0xdc:
+			{
+				Type = EMessageType::Array;
+				LengthWidth = 2;
+				break;
+			}
+			case 0xdd:
+			{
+				Type = EMessageType::Array;
+				LengthWidth = 4;
+				break;
+			}
+			case 0xde:
+			{
+				Type = EMessageType::Map;
+				LengthWidth = 2;
+				break;
+			}
+			case 0xdf:
+			{
+				Type = EMessageType::Map;
+				LengthWidth = 4;
+				break;
+			}
+			default:
+			{
+				throw std::runtime_error("Unsupported MessagePack value prefix.");
+			}
 		}
 	}
 
@@ -497,6 +622,28 @@ static void EncodeString(std::string_view Value, uint8_t OriginalTag, FBytes& Ou
 	}
 
 	Output.insert(Output.end(), Value.begin(), Value.end());
+}
+
+static std::string FormatBinaryText(const FMessageNode& Node, const FBytes& Bytes)
+{
+	static constexpr char Hex[] = "0123456789abcdef";
+	std::string Result = "0x";
+	Result.reserve(Node.Length * 2 + 4);
+
+	if (Node.Type == EMessageType::Extension)
+	{
+		Result.push_back(Hex[Node.Tag >> 4]);
+		Result.push_back(Hex[Node.Tag & 15]);
+	}
+
+	for (size_t Offset = 0; Offset < Node.Length; ++Offset)
+	{
+		const uint8_t Byte = Bytes[Node.Payload + Offset];
+		Result.push_back(Hex[Byte >> 4]);
+		Result.push_back(Hex[Byte & 15]);
+	}
+
+	return Result;
 }
 
 static std::string JoinFieldPath(std::string_view Path, std::string_view Name)
